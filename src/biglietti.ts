@@ -106,8 +106,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rame",
       saluto: "Cara Zia Rossana,",
       messaggio:
-        "Buon Natale zia! Anche quest'anno alla fine ci si ritrova tutti insieme, ed è sempre un piacere vederti in forma e con un passo avanti su tutto.\n\nGoditi questi giorni di festa con i ragazzi di ritorno a casa, che il 2027 ti porti belle cose!",
-      ps: "Niente pacchetti fisici quest'anno: con i tuoi gusti rischiavo di sbagliare sicuro, quindi meglio andare sul digitale che almeno fa sempre bella figura!",
+        "Ti faccio tanti auguri di Buon Natale, zia! È sempre bello ritrovarsi tutti insieme in questi giorni, soprattutto quando tornano a casa anche Gaia e Niccolò.\n\nTi auguro delle feste piacevoli e un 2027 pieno di belle soddisfazioni, viaggi e bei momenti.",
+      ps: "Niente pacchetti fisici quest'anno: tanto con lo shopping sei già avanti di almeno due stagioni, quindi ho preferito un pensiero digitale che non occupa spazio!",
     },
     {
       id: "ziogiovanni",
@@ -139,8 +139,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rosa",
       saluto: "Cara Gaia,",
       messaggio:
-        "Ogni tanto scendi da Milano e ti fai rivedere anche qui giù in Sicilia, finalmente!\n\nBuon Natale Gaia, goditi questi giorni di festa senza correre dietro agli orari e in bocca al lupo per tutto quello che verrà nel 2027.",
-      ps: "Niente pacchetti ingombranti quest'anno: almeno quando rifai la valigia per tornare a Milano non devi litigare con la cerniera per farci stare tutto!",
+        "Tra un viaggio, una serata techno e il rientro da Milano qui in Sicilia, finalmente ci si vede per Natale!\n\nTi auguro di goderti questi giorni a casa, continuare a girare e divertirti, e soprattutto di trovare sempre il tuo posto nel mondo e stare bene davvero. Buon Natale Gaia!",
+      ps: "Niente pacchetti ingombranti quest'anno: così la valigia per il prossimo viaggio resta leggera, e in cambio ti lascio un biglietto all'altezza di una ex Miss Sorriso!",
     },
   ],
 };
