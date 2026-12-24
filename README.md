@@ -4,6 +4,8 @@ An interactive, mobile-first **3D Christmas greeting card web experience** built
 
 Designed to be shared with family on Christmas Eve: open the page, hold to ignite the 3D tree with a golden spiral and starlight climax, rotate or zoom around the ornaments, tap a name to fly into a macro close-up, break the wax seal on the cotton-paper envelope, flip the card for a personal P.S., and save a high-resolution letterpress PNG keepsake.
 
+> **Documentazione tecnica dettagliata in italiano**: leggi [`COME_FUNZIONA.md`](COME_FUNZIONA.md) per la spiegazione approfondita di architettura, librerie, shader 3D, audio procedurale, haptics ed export PNG.
+
 ---
 
 ## Features
