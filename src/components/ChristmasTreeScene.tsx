@@ -3197,7 +3197,9 @@ function CameraRig({
       enabled={!isMacro && !isModalOpen}
       target={[0, -0.18, 0]}
       enablePan={false}
-      enableZoom={false}
+      enableZoom={true}
+      minDistance={3}
+      maxDistance={15}
       enableDamping
       dampingFactor={0.05}
       minPolarAngle={Math.PI * 0.34}
