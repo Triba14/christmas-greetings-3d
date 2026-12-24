@@ -3106,8 +3106,8 @@ const TRAIL_FRAGMENT = /* glsl */ `
     if (vAlpha <= 0.01) discard;
     float d = length(gl_PointCoord - vec2(0.5));
     if (d > 0.5) discard;
-    float soft = pow(1.0 - d * 2.0, 2.1);
-    vec3 gold = vec3(2.1, 1.6, 0.72);
+    float soft = pow(1.0 - d * 2.0, 2.4);
+    vec3 gold = vec3(1.15, 0.9, 0.44);
     gl_FragColor = vec4(gold, soft * vAlpha);
   }
 `;
@@ -3182,8 +3182,8 @@ function MagicStardustTrail({ active }: { active: boolean }) {
           velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.25;
 
           lives[i] = 1.0;
-          alphas[i] = 0.95;
-          sizes[i] = 0.85 + Math.random() * 0.8;
+          alphas[i] = 0.58;
+          sizes[i] = 0.7 + Math.random() * 0.65;
         }
       }
     };
@@ -3206,7 +3206,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
       positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
       velocities[i * 3 + 1] -= dt * 0.26;
-      alphas[i] = Math.max(0, lives[i] * 0.9);
+      alphas[i] = Math.max(0, lives[i] * 0.55);
     }
 
     geo.attributes.position.needsUpdate = true;
@@ -3218,7 +3218,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       lightRef.current.position.lerp(lastWorldPoint.current, damp(15, delta));
       lightRef.current.intensity = THREE.MathUtils.lerp(
         lightRef.current.intensity,
-        recentlyMoved ? 1.35 : 0,
+        recentlyMoved ? 0.65 : 0,
         damp(9, delta)
       );
     }
