@@ -10,6 +10,7 @@ import {
 import { ArrowLeft, Download, RotateCw, X } from "lucide-react";
 import type { BigliettoFamiglia, ColoreSigillo } from "../biglietti";
 import { soundEngine } from "../lib/sound";
+import { haptics } from "../lib/haptics";
 import { exportCardPng } from "../lib/exportCardPng";
 import { OrnamentIcon } from "./OrnamentIcon";
 
@@ -180,10 +181,7 @@ export function InvitationModal({
     setHasOpened(true);
     onMarkOpened(card);
 
-    if (navigator.vibrate) {
-      navigator.vibrate([18, 24, 14]);
-    }
-
+    haptics.sealBreak();
     soundEngine.playWarmCelestaChord();
     soundEngine.playPaperRustle(0.24, 0.07);
 
@@ -241,6 +239,7 @@ export function InvitationModal({
     const bucket = Math.floor(nextProgress * 4);
     if (bucket > lastTickBucket.current && bucket >= 1 && bucket <= 3) {
       lastTickBucket.current = bucket;
+      haptics.tick(10);
       soundEngine.playSealProgressTick(nextProgress);
     }
 

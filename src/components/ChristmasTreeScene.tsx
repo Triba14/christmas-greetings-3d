@@ -1,6 +1,7 @@
 import {
   Component,
   type ErrorInfo,
+  type MutableRefObject,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -18,6 +19,12 @@ import type { BigliettoFamiglia, ColoreSigillo } from "../biglietti";
 
 export type IgnitionPhase = "prelude" | "igniting" | "lit";
 
+export interface IgnitionLiveState {
+  phase: IgnitionPhase;
+  hold: number;
+  spiral: number;
+}
+
 interface ChristmasTreeSceneProps {
   cards: BigliettoFamiglia[];
   openedIds: Set<string>;
@@ -25,18 +32,23 @@ interface ChristmasTreeSceneProps {
   focusedCardId: string | null;
   macroCardId: string | null;
   ignitionPhase: IgnitionPhase;
-  holdProgress: number;
-  ignitionProgress: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   onSelectCard: (card: BigliettoFamiglia) => void;
 }
 
 const TREE_OFFSET_Y = -0.58;
 const TREE_SCALE = 0.93;
 
-// Profilo conico armonioso dell'abete (palco più basso a y = -1.78, cima a y = +2.36)
+const damp = (speed: number, dt: number) => 1 - Math.exp(-speed * Math.min(dt, 0.05));
+
 function getTreeRadiusAtY(y: number): number {
   const h = THREE.MathUtils.clamp((y + 1.78) / 4.14, 0, 1);
   return 1.82 * Math.pow(1 - h, 0.88) + 0.06;
+}
+
+function getEffectiveSpiral(state: IgnitionLiveState): number {
+  if (state.phase === "lit") return 1;
+  return state.spiral;
 }
 
 // ============================================================================
@@ -268,78 +280,119 @@ function createLuxuryBaubleTextures(): { bumpMap: THREE.CanvasTexture; roughness
 }
 
 // ============================================================================
-// Illuminazione Dinamica: Penombra Lunare -> Luce Calda Natalizia
+// Illuminazione Dinamica via Refs in useFrame (Zero Re-Render React!)
 // ============================================================================
 function SceneLighting({
-  ignitionProgress,
-  holdProgress,
+  ignitionStateRef,
 }: {
-  ignitionProgress: number;
-  holdProgress: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
-  const warmth = THREE.MathUtils.clamp(ignitionProgress * 1.15, 0, 1);
-  const preWarm = holdProgress * 0.22;
-  const goldStrength = Math.max(warmth, preWarm);
+  const { scene } = useThree();
+  const hemiRef = useRef<THREE.HemisphereLight>(null);
+  const ambientRef = useRef<THREE.AmbientLight>(null);
+  const moonDirRef = useRef<THREE.DirectionalLight>(null);
+  const warmDirRef = useRef<THREE.DirectionalLight>(null);
+  const p0Ref = useRef<THREE.PointLight>(null);
+  const p1Ref = useRef<THREE.PointLight>(null);
+  const p2Ref = useRef<THREE.PointLight>(null);
+  const p3Ref = useRef<THREE.PointLight>(null);
+
+  const cMoonSky = useMemo(() => new THREE.Color("#7da4cc"), []);
+  const cWarmSky = useMemo(() => new THREE.Color("#cfe3d6"), []);
+  const cMoonGnd = useMemo(() => new THREE.Color("#081318"), []);
+  const cWarmGnd = useMemo(() => new THREE.Color("#1a2a1e"), []);
+
+  useFrame((_, dt) => {
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const warmth = THREE.MathUtils.clamp(eff * 1.15, 0, 1);
+    const preWarm = st.hold * 0.22;
+    const factor = damp(10, dt);
+
+    scene.environmentIntensity = THREE.MathUtils.lerp(
+      scene.environmentIntensity,
+      THREE.MathUtils.lerp(0.35, 1.15, warmth),
+      factor
+    );
+
+    if (hemiRef.current) {
+      hemiRef.current.color.lerpColors(cMoonSky, cWarmSky, warmth);
+      hemiRef.current.groundColor.lerpColors(cMoonGnd, cWarmGnd, warmth);
+      hemiRef.current.intensity = THREE.MathUtils.lerp(0.32, 0.58, warmth);
+    }
+    if (ambientRef.current) {
+      ambientRef.current.intensity = THREE.MathUtils.lerp(0.14, 0.34, warmth);
+    }
+    if (moonDirRef.current) {
+      moonDirRef.current.intensity = THREE.MathUtils.lerp(0.95, 0.45, warmth);
+    }
+    if (warmDirRef.current) {
+      warmDirRef.current.intensity = THREE.MathUtils.lerp(0.28, 1.0, warmth);
+    }
+
+    if (p0Ref.current) {
+      p0Ref.current.intensity = 2.2 * Math.max(preWarm * 1.6, THREE.MathUtils.smoothstep(eff, 0.0, 0.35));
+    }
+    if (p1Ref.current) {
+      p1Ref.current.intensity = 2.4 * THREE.MathUtils.smoothstep(eff, 0.14, 0.52);
+    }
+    if (p2Ref.current) {
+      p2Ref.current.intensity = 2.6 * THREE.MathUtils.smoothstep(eff, 0.36, 0.76);
+    }
+    if (p3Ref.current) {
+      p3Ref.current.intensity = 3.0 * THREE.MathUtils.smoothstep(eff, 0.55, 0.96);
+    }
+  });
 
   return (
     <>
-      {/* Penombra lunare fredda di base che poi si fonde con il calore dell'albero */}
-      <hemisphereLight
-        args={[
-          warmth > 0.35 ? "#cfe3d6" : "#7da4cc",
-          warmth > 0.35 ? "#1a2a1e" : "#081318",
-          THREE.MathUtils.lerp(0.32, 0.58, warmth),
-        ]}
-      />
-      <ambientLight intensity={THREE.MathUtils.lerp(0.14, 0.34, warmth)} color="#dce8e0" />
-      <directionalLight
-        position={[-4, 7, -3]}
-        intensity={THREE.MathUtils.lerp(0.95, 0.45, warmth)}
-        color="#9ec3eb"
-      />
-      <directionalLight
-        position={[4.5, 6, 5]}
-        intensity={THREE.MathUtils.lerp(0.28, 1.0, warmth)}
-        color="#fff2db"
-      />
+      <hemisphereLight ref={hemiRef} args={["#7da4cc", "#081318", 0.32]} />
+      <ambientLight ref={ambientRef} intensity={0.14} color="#dce8e0" />
+      <directionalLight ref={moonDirRef} position={[-4, 7, -3]} intensity={0.95} color="#9ec3eb" />
+      <directionalLight ref={warmDirRef} position={[4.5, 6, 5]} intensity={0.28} color="#fff2db" />
 
-      {/* 4 luci calde attorno alla chioma che si accendono dal basso verso l'alto */}
-      <pointLight
-        position={[0, -1.6, 2.3]}
-        intensity={2.2 * Math.max(preWarm * 1.6, THREE.MathUtils.smoothstep(ignitionProgress, 0.0, 0.35))}
-        color="#ffd894"
-        distance={6.0}
-        decay={2}
-      />
-      <pointLight
-        position={[0, -1.2, -2.4]}
-        intensity={2.4 * THREE.MathUtils.smoothstep(ignitionProgress, 0.1, 0.5)}
-        color="#ffca70"
-        distance={6.5}
-        decay={2}
-      />
-      <pointLight
-        position={[-2.2, 0.2, 2.0]}
-        intensity={2.6 * THREE.MathUtils.smoothstep(ignitionProgress, 0.35, 0.75)}
-        color="#ffca70"
-        distance={6.5}
-        decay={2}
-      />
-      <pointLight
-        position={[2.2, 0.8, 2.2]}
-        intensity={3.0 * Math.max(goldStrength * 0.25, THREE.MathUtils.smoothstep(ignitionProgress, 0.5, 0.95))}
-        color="#ffca70"
-        distance={6.5}
-        decay={2}
-      />
+      <pointLight ref={p0Ref} position={[0, -1.6, 2.3]} intensity={0} color="#ffd894" distance={6.0} decay={2} />
+      <pointLight ref={p1Ref} position={[0, -1.2, -2.4]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
+      <pointLight ref={p2Ref} position={[-2.2, 0.2, 2.0]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
+      <pointLight ref={p3Ref} position={[2.2, 0.8, 2.2]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
     </>
   );
 }
 
 // ============================================================================
-// 1. Tronco, Tappeto Sotto-Albero & 6 Pacchetti Regalo Visibili
+// 1. Tronco, Tappeto & 10 Regali Boutique (5 Geometrie Diverse)
 // ============================================================================
-function GiftBox({
+function RosetteBow({
+  y,
+  scale = 1,
+  ribbonColor,
+}: {
+  y: number;
+  scale?: number;
+  ribbonColor: string;
+}) {
+  const mat = (
+    <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.86} envMapIntensity={1.65} />
+  );
+  return (
+    <group position={[0, y, 0]} scale={scale}>
+      {[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((rot, idx) => (
+        <group key={idx} rotation={[0, rot, 0]}>
+          <mesh position={[0.032, 0.015, 0]} rotation={[0.25, 0, -0.38]}>
+            <torusGeometry args={[0.028, 0.0085, 8, 16]} />
+            {mat}
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.018, 0]}>
+        <sphereGeometry args={[0.016, 12, 12]} />
+        {mat}
+      </mesh>
+    </group>
+  );
+}
+
+function SteppedGiftBox({
   position,
   rotationY,
   size,
@@ -353,28 +406,29 @@ function GiftBox({
   ribbonColor: string;
 }) {
   const [w, h, d] = size;
+  const lidH = Math.min(0.055, h * 0.22);
   return (
-    <group position={[position[0], position[1] + h / 2, position[2]]} rotation={[0, rotationY, 0]}>
-      <mesh>
-        <boxGeometry args={[w, h, d]} />
-        <meshStandardMaterial color={boxColor} roughness={0.5} metalness={0.08} envMapIntensity={0.7} />
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      {/* Corpo scatola */}
+      <mesh position={[0, (h - lidH * 0.4) / 2, 0]}>
+        <boxGeometry args={[w, h - lidH * 0.4, d]} />
+        <meshStandardMaterial color={boxColor} roughness={0.48} metalness={0.08} envMapIntensity={0.75} />
       </mesh>
-      <mesh>
-        <boxGeometry args={[w + 0.012, h + 0.012, d * 0.16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.25} metalness={0.86} envMapIntensity={1.6} />
+      {/* Coperchio leggermente sporgente */}
+      <mesh position={[0, h - lidH / 2, 0]}>
+        <boxGeometry args={[w + 0.022, lidH, d + 0.022]} />
+        <meshStandardMaterial color={boxColor} roughness={0.42} metalness={0.12} envMapIntensity={0.85} />
       </mesh>
-      <mesh>
-        <boxGeometry args={[w * 0.16, h + 0.012, d + 0.012]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.25} metalness={0.86} envMapIntensity={1.6} />
+      {/* Nastri incrociati */}
+      <mesh position={[0, h / 2, 0]}>
+        <boxGeometry args={[w + 0.032, h + 0.01, d * 0.14]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
       </mesh>
-      <mesh position={[-w * 0.1, h / 2 + 0.025, 0]} rotation={[0, 0, 0.35]}>
-        <torusGeometry args={[w * 0.11, 0.014, 8, 16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.88} envMapIntensity={1.7} />
+      <mesh position={[0, h / 2, 0]}>
+        <boxGeometry args={[w * 0.14, h + 0.01, d + 0.032]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
       </mesh>
-      <mesh position={[w * 0.1, h / 2 + 0.025, 0]} rotation={[0, 0, -0.35]}>
-        <torusGeometry args={[w * 0.11, 0.014, 8, 16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.88} envMapIntensity={1.7} />
-      </mesh>
+      <RosetteBow y={h + 0.004} scale={Math.min(1.1, w * 2.5)} ribbonColor={ribbonColor} />
     </group>
   );
 }
@@ -393,35 +447,141 @@ function CylinderHatBox({
   ribbonColor: string;
 }) {
   return (
-    <group position={[position[0], position[1] + height / 2, position[2]]}>
-      <mesh>
+    <group position={[position[0], position[1], position[2]]}>
+      <mesh position={[0, height / 2, 0]}>
         <cylinderGeometry args={[radius, radius, height, 28]} />
-        <meshStandardMaterial color={boxColor} roughness={0.35} metalness={0.65} envMapIntensity={1.4} />
+        <meshStandardMaterial color={boxColor} roughness={0.35} metalness={0.62} envMapIntensity={1.4} />
       </mesh>
-      <mesh position={[0, height * 0.4, 0]}>
-        <cylinderGeometry args={[radius + 0.012, radius + 0.012, height * 0.22, 28]} />
-        <meshStandardMaterial color={boxColor} roughness={0.32} metalness={0.72} envMapIntensity={1.5} />
+      <mesh position={[0, height - 0.022, 0]}>
+        <cylinderGeometry args={[radius + 0.015, radius + 0.015, 0.05, 28]} />
+        <meshStandardMaterial color={boxColor} roughness={0.3} metalness={0.7} envMapIntensity={1.5} />
       </mesh>
-      <mesh>
-        <boxGeometry args={[radius * 2 + 0.02, height + 0.016, radius * 0.24]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.28} metalness={0.6} envMapIntensity={1.3} />
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[radius * 2 + 0.034, height + 0.01, radius * 0.2]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.26} metalness={0.72} envMapIntensity={1.45} />
       </mesh>
-      <mesh position={[0, height / 2 + 0.025, 0]}>
-        <torusGeometry args={[radius * 0.24, 0.015, 8, 18]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.26} metalness={0.75} envMapIntensity={1.5} />
+      <RosetteBow y={height + 0.004} scale={0.95} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+
+function OctagonalGiftBox({
+  position,
+  rotationY,
+  radius,
+  height,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  radius: number;
+  height: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, height / 2, 0]}>
+        <cylinderGeometry args={[radius, radius, height, 8]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.14} envMapIntensity={0.85} />
       </mesh>
+      <mesh position={[0, height - 0.022, 0]}>
+        <cylinderGeometry args={[radius + 0.016, radius + 0.016, 0.048, 8]} />
+        <meshStandardMaterial color={boxColor} roughness={0.38} metalness={0.18} envMapIntensity={0.95} />
+      </mesh>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[radius * 1.9 + 0.02, height + 0.01, radius * 0.22]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.85} envMapIntensity={1.6} />
+      </mesh>
+      <RosetteBow y={height + 0.004} scale={0.9} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+
+function TallTowerGiftBox({
+  position,
+  rotationY,
+  width,
+  height,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  width: number;
+  height: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[width, height, width]} />
+        <meshStandardMaterial color={boxColor} roughness={0.42} metalness={0.12} envMapIntensity={0.85} />
+      </mesh>
+      {/* Fascia orizzontale sul collo superiore */}
+      <mesh position={[0, height * 0.78, 0]}>
+        <boxGeometry args={[width + 0.014, 0.032, width + 0.014]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[width + 0.01, height + 0.008, width * 0.18]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <RosetteBow y={height + 0.003} scale={0.78} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+
+function StackedGiftPair({
+  position,
+  rotationY,
+  bottomColor,
+  topColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  bottomColor: string;
+  topColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <SteppedGiftBox
+        position={[0, 0, 0]}
+        rotationY={0}
+        size={[0.48, 0.15, 0.36]}
+        boxColor={bottomColor}
+        ribbonColor={ribbonColor}
+      />
+      <SteppedGiftBox
+        position={[0.02, 0.15, 0.01]}
+        rotationY={0.34}
+        size={[0.24, 0.14, 0.22]}
+        boxColor={topColor}
+        ribbonColor={ribbonColor}
+      />
     </group>
   );
 }
 
 function TreeTrunkAndGifts({
-  ignitionProgress,
-  holdProgress,
+  ignitionStateRef,
 }: {
-  ignitionProgress: number;
-  holdProgress: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
-  const giftLightIntensity = 1.9 * Math.max(holdProgress * 0.45, THREE.MathUtils.smoothstep(ignitionProgress, 0, 0.35));
+  const lightLeftRef = useRef<THREE.PointLight>(null);
+  const lightRightRef = useRef<THREE.PointLight>(null);
+
+  useFrame(() => {
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const val = 1.65 * Math.max(st.hold * 0.45, THREE.MathUtils.smoothstep(eff, 0, 0.35));
+    if (lightLeftRef.current) lightLeftRef.current.intensity = val;
+    if (lightRightRef.current) lightRightRef.current.intensity = val * 0.9;
+  });
 
   return (
     <group>
@@ -431,67 +591,95 @@ function TreeTrunkAndGifts({
       </mesh>
 
       <group position={[0, -2.42, 0]}>
+        {/* Tappeto sotto-albero bordeaux scuro */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
-          <circleGeometry args={[2.02, 64]} />
+          <circleGeometry args={[2.06, 64]} />
           <meshStandardMaterial color="#2a0e13" roughness={0.88} metalness={0.05} envMapIntensity={0.25} />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[2.36, 64]} />
+          <circleGeometry args={[2.38, 64]} />
           <meshStandardMaterial color="#081a13" roughness={0.65} metalness={0.2} transparent opacity={0.94} />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[1.99, 2.02, 96]} />
+          <ringGeometry args={[2.03, 2.06, 96]} />
           <meshBasicMaterial color="#d8b467" transparent opacity={0.58} side={THREE.DoubleSide} />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[2.33, 2.35, 96]} />
+          <ringGeometry args={[2.35, 2.37, 96]} />
           <meshBasicMaterial color="#c9a45c" transparent opacity={0.28} side={THREE.DoubleSide} />
         </mesh>
 
-        <GiftBox
-          position={[-0.78, 0, 0.92]}
-          rotationY={0.42}
+        {/* 10 Regali Boutique Variati (5 geometrie diverse) */}
+        <SteppedGiftBox
+          position={[-0.92, 0, 0.88]}
+          rotationY={0.44}
           size={[0.42, 0.28, 0.36]}
-          boxColor="#881e2b"
-          ribbonColor="#e7c67d"
+          boxColor="#8c1d2b"
+          ribbonColor="#faf0da"
         />
-        <GiftBox
-          position={[0.82, 0, 0.84]}
-          rotationY={-0.38}
-          size={[0.36, 0.34, 0.34]}
-          boxColor="#f2e7d3"
-          ribbonColor="#a32635"
+        <StackedGiftPair
+          position={[0.88, 0, 0.84]}
+          rotationY={-0.36}
+          bottomColor="#182d52"
+          topColor="#382218"
+          ribbonColor="#e6c373"
         />
         <CylinderHatBox
-          position={[0.14, 0, 1.15]}
-          radius={0.21}
-          height={0.24}
-          boxColor="#c89f4e"
-          ribbonColor="#faf3e3"
+          position={[0.15, 0, 1.24]}
+          radius={0.2}
+          height={0.23}
+          boxColor="#c79d4c"
+          ribbonColor="#164f37"
         />
-        <GiftBox
-          position={[0.68, 0, -0.94]}
-          rotationY={0.72}
-          size={[0.44, 0.26, 0.34]}
-          boxColor="#174c35"
+        <OctagonalGiftBox
+          position={[-0.38, 0, 1.18]}
+          rotationY={0.28}
+          radius={0.18}
+          height={0.21}
+          boxColor="#522040"
+          ribbonColor="#ebc49f"
+        />
+        <TallTowerGiftBox
+          position={[0.48, 0, 1.06]}
+          rotationY={-0.24}
+          width={0.17}
+          height={0.39}
+          boxColor="#f3e8d4"
+          ribbonColor="#9e2230"
+        />
+        <SteppedGiftBox
+          position={[1.28, 0, 0.06]}
+          rotationY={-0.68}
+          size={[0.32, 0.24, 0.32]}
+          boxColor="#164f37"
           ribbonColor="#e2c27a"
         />
-        <GiftBox
-          position={[-0.68, 0, -0.88]}
-          rotationY={-0.55}
-          size={[0.32, 0.3, 0.32]}
-          boxColor="#b89143"
-          ribbonColor="#faf3e3"
+        <SteppedGiftBox
+          position={[-1.26, 0, 0.08]}
+          rotationY={0.26}
+          size={[0.34, 0.22, 0.36]}
+          boxColor="#9c5834"
+          ribbonColor="#faf0dc"
         />
-        <GiftBox
-          position={[-1.18, 0, 0.06]}
-          rotationY={0.22}
-          size={[0.3, 0.22, 0.36]}
-          boxColor="#efe3ce"
-          ribbonColor="#1b593e"
+        <OctagonalGiftBox
+          position={[0.74, 0, -0.96]}
+          rotationY={0.5}
+          radius={0.21}
+          height={0.24}
+          boxColor="#557564"
+          ribbonColor="#f0d592"
+        />
+        <SteppedGiftBox
+          position={[-0.72, 0, -0.92]}
+          rotationY={-0.52}
+          size={[0.38, 0.26, 0.32]}
+          boxColor="#f3e8d4"
+          ribbonColor="#8c1d2b"
         />
 
-        <pointLight position={[0, 0.37, 0.5]} color="#ffc978" intensity={giftLightIntensity} distance={3.5} decay={2} />
+        {/* 2 luci calde sotto-chioma */}
+        <pointLight ref={lightLeftRef} position={[-0.7, 0.45, 0.9]} color="#ffc978" intensity={0} distance={3.5} decay={2} />
+        <pointLight ref={lightRightRef} position={[0.75, 0.45, 0.85]} color="#ffd594" intensity={0} distance={3.5} decay={2} />
       </group>
     </group>
   );
@@ -708,10 +896,10 @@ const FAIRY_FRAGMENT = /* glsl */ `
 
 function WarmFairyLightsAndGarland({
   openedRatio,
-  ignitionY,
+  ignitionStateRef,
 }: {
   openedRatio: number;
-  ignitionY: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
   const materialRef = useRef<THREE.ShaderMaterial>(null);
   const beadsRef = useRef<THREE.InstancedMesh>(null);
@@ -807,14 +995,18 @@ function WarmFairyLightsAndGarland({
     mesh.instanceMatrix.needsUpdate = true;
   }, [beadMatrices]);
 
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (!materialRef.current) return;
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const targetY = st.phase === "lit" ? 3.2 : THREE.MathUtils.lerp(-2.3, 3.2, eff);
+
     materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
-    materialRef.current.uniforms.uIgnitionY.value = ignitionY;
+    materialRef.current.uniforms.uIgnitionY.value = targetY;
     materialRef.current.uniforms.uOpenedRatio.value = THREE.MathUtils.lerp(
       materialRef.current.uniforms.uOpenedRatio.value,
       openedRatio,
-      0.04
+      damp(4, dt)
     );
   });
 
@@ -848,7 +1040,7 @@ function WarmFairyLightsAndGarland({
 }
 
 // ============================================================================
-// Spirale 3D di Polvere d'Oro Ascendente ("Hold to Ignite")
+// Spirale 3D di Polvere d'Oro Ascendente Continua ("Hold to Ignite")
 // ============================================================================
 const SPIRAL_VERTEX = /* glsl */ `
   uniform float uPixelRatio;
@@ -878,17 +1070,12 @@ const SPIRAL_FRAGMENT = /* glsl */ `
 `;
 
 function IgnitionSpiralWave({
-  ignitionPhase,
-  holdProgress,
-  ignitionProgress,
+  ignitionStateRef,
 }: {
-  ignitionPhase: IgnitionPhase;
-  holdProgress: number;
-  ignitionProgress: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
   const count = 140;
   const lightRef = useRef<THREE.PointLight>(null);
-  const matRef = useRef<THREE.ShaderMaterial>(null);
 
   const { geo, positions, alphas, sizes, uniforms } = useMemo(() => {
     const g = new THREE.BufferGeometry();
@@ -912,7 +1099,8 @@ function IgnitionSpiralWave({
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    const active = ignitionPhase === "igniting" || (ignitionPhase === "prelude" && holdProgress > 0.01);
+    const st = ignitionStateRef.current;
+    const active = st.phase === "igniting" || (st.phase === "prelude" && st.spiral > 0.005);
 
     if (!active) {
       if (lightRef.current) lightRef.current.intensity = 0;
@@ -921,7 +1109,7 @@ function IgnitionSpiralWave({
       return;
     }
 
-    const headProgress = ignitionPhase === "igniting" ? ignitionProgress : holdProgress * 0.08;
+    const headProgress = st.spiral;
     const turns = 3.5;
 
     for (let i = 0; i < count; i++) {
@@ -933,7 +1121,10 @@ function IgnitionSpiralWave({
       }
       const clampedP = THREE.MathUtils.clamp(p, 0, 1);
       const y = THREE.MathUtils.lerp(-1.85, 2.8, clampedP);
-      const baseR = clampedP > 0.9 ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.04, (clampedP - 0.9) * 10) : getTreeRadiusAtY(y) + 0.14;
+      const baseR =
+        clampedP > 0.9
+          ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.04, (clampedP - 0.9) * 10)
+          : getTreeRadiusAtY(y) + 0.14;
       const angle = clampedP * Math.PI * 2 * turns + t * 1.4;
       const jitter = Math.sin(i * 12.7 + t * 6) * 0.045 * trailOffset;
 
@@ -941,8 +1132,8 @@ function IgnitionSpiralWave({
       positions[i * 3 + 1] = y + Math.cos(i * 7.3 + t * 5) * 0.04 * trailOffset;
       positions[i * 3 + 2] = Math.sin(angle) * (baseR + jitter);
 
-      alphas[i] = (1 - trailOffset) * (ignitionPhase === "igniting" ? 0.95 : 0.75 * holdProgress);
-      sizes[i] = (1 - trailOffset * 0.65) * 1.6;
+      alphas[i] = (1 - trailOffset) * (st.phase === "igniting" ? 0.95 : 0.8 * Math.min(1, st.hold * 1.4));
+      sizes[i] = (1 - trailOffset * 0.65) * 1.65;
     }
 
     geo.attributes.position.needsUpdate = true;
@@ -954,7 +1145,7 @@ function IgnitionSpiralWave({
       const hr = getTreeRadiusAtY(hy) + 0.22;
       const ha = headProgress * Math.PI * 2 * turns + t * 1.4;
       lightRef.current.position.set(Math.cos(ha) * hr, hy, Math.sin(ha) * hr);
-      lightRef.current.intensity = ignitionPhase === "igniting" ? 4.2 : 2.2 * holdProgress;
+      lightRef.current.intensity = st.phase === "igniting" ? 4.2 : 2.6 * st.hold;
     }
   });
 
@@ -963,7 +1154,6 @@ function IgnitionSpiralWave({
       <pointLight ref={lightRef} color="#ffd982" distance={4.5} decay={2} intensity={0} />
       <points geometry={geo} frustumCulled={false}>
         <shaderMaterial
-          ref={matRef}
           vertexShader={SPIRAL_VERTEX}
           fragmentShader={SPIRAL_FRAGMENT}
           uniforms={uniforms}
@@ -1087,9 +1277,14 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
 // ============================================================================
 // 5. Puntale Architettonico con Flare di Accensione
 // ============================================================================
-function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
+function ApexStar({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
   const starGroupRef = useRef<THREE.Group>(null);
   const coreMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const starLightRef = useRef<THREE.PointLight>(null);
 
   const spiralGeo = useMemo(() => {
     const pts: THREE.Vector3[] = [];
@@ -1105,23 +1300,29 @@ function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
     return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.006, 8, false);
   }, []);
 
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (starGroupRef.current) {
       starGroupRef.current.rotation.y = state.clock.elapsedTime * 0.34;
     }
+
+    const eff = getEffectiveSpiral(ignitionStateRef.current);
+
     if (coreMatRef.current) {
       let targetIntensity = 0.05;
-      if (ignitionProgress >= 0.86) {
-        // Picco flare celeste a 0.92 che si assesta a 2.5
-        const tAfter = (ignitionProgress - 0.86) / 0.14;
+      if (eff >= 0.86) {
+        const tAfter = (eff - 0.86) / 0.14;
         const flare = Math.sin(Math.min(1, tAfter) * Math.PI) * 2.1;
         targetIntensity = 2.5 + flare;
       }
       coreMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
         coreMatRef.current.emissiveIntensity,
         targetIntensity,
-        0.18
+        damp(12, dt)
       );
+    }
+
+    if (starLightRef.current) {
+      starLightRef.current.intensity = 2.4 * THREE.MathUtils.smoothstep(eff, 0.84, 1.0);
     }
   });
 
@@ -1133,7 +1334,7 @@ function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
     clearcoatRoughness: 0.1,
     envMapIntensity: 2.5,
     emissive: "#b88424",
-    emissiveIntensity: ignitionProgress >= 0.86 ? 0.28 : 0.04,
+    emissiveIntensity: 0.24,
   };
 
   const diagRotations: Array<[number, number, number]> = [
@@ -1149,8 +1350,6 @@ function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
     [(3 * Math.PI) / 4, 0, 0],
     [-(3 * Math.PI) / 4, 0, 0],
   ];
-
-  const starLightIntensity = 2.4 * THREE.MathUtils.smoothstep(ignitionProgress, 0.84, 1.0);
 
   return (
     <group>
@@ -1240,13 +1439,13 @@ function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
         ))}
       </group>
 
-      <pointLight position={[0, 2.8, 0]} color="#ffd88a" intensity={starLightIntensity} distance={5.5} decay={2} />
+      <pointLight ref={starLightRef} position={[0, 2.8, 0]} color="#ffd88a" intensity={0} distance={5.5} decay={2} />
     </group>
   );
 }
 
 // ============================================================================
-// 6. Griglia Triangolare Equilibrata + Palline di Famiglia + Occultamento Retro
+// 6. Griglia Triangolare + Palline Colorate (Rubino, Smeraldo, Oro)
 // ============================================================================
 function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacement[] {
   const n = cards.length;
@@ -1285,11 +1484,51 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
 
 const SEAL_JEWEL_COLORS: Record<
   ColoreSigillo,
-  { base: string; emissive: string; dot: string }
+  {
+    base: string;
+    emissive: string;
+    litBase: string;
+    litEmissive: string;
+    lightColor: string;
+    badgeBorder: string;
+    badgeShadow: string;
+    starColor: string;
+    dot: string;
+  }
 > = {
-  bordeaux: { base: "#d41c34", emissive: "#4a0710", dot: "bg-[#d41c34]" },
-  oro: { base: "#f2c35a", emissive: "#593d0b", dot: "bg-[#f2c35a]" },
-  bosco: { base: "#179e68", emissive: "#073b25", dot: "bg-[#179e68]" },
+  bordeaux: {
+    base: "#d41c34",
+    emissive: "#4a0710",
+    litBase: "#ff2e4c",
+    litEmissive: "#ff1c3d",
+    lightColor: "#ff3b5c",
+    badgeBorder: "border-[#ff6b84]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,59,92,0.5)]",
+    starColor: "text-[#ff7a90]",
+    dot: "bg-[#d41c34]",
+  },
+  oro: {
+    base: "#f2c35a",
+    emissive: "#593d0b",
+    litBase: "#ffe184",
+    litEmissive: "#ffbf3f",
+    lightColor: "#ffd166",
+    badgeBorder: "border-[#f0d797]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(240,215,151,0.48)]",
+    starColor: "text-[#f0d797]",
+    dot: "bg-[#f2c35a]",
+  },
+  bosco: {
+    base: "#179e68",
+    emissive: "#073b25",
+    litBase: "#22eb98",
+    litEmissive: "#10d986",
+    lightColor: "#28f5a2",
+    badgeBorder: "border-[#5ef5b8]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(40,245,162,0.48)]",
+    starColor: "text-[#6ff7c0]",
+    dot: "bg-[#179e68]",
+  },
 };
 
 function SupportingBranch({ hookPosition }: { hookPosition: [number, number, number] }) {
@@ -1405,14 +1644,14 @@ function OrnamentNode({
     };
   }, [hovered, hideHtml]);
 
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (pendulumRef.current) {
       const t = state.clock.elapsedTime;
       pendulumRef.current.rotation.z = Math.sin(t * 1.15 + index * 1.7) * 0.038;
       pendulumRef.current.rotation.x = Math.cos(t * 0.9 + index * 1.3) * 0.018;
       const baseS = placement.scaleFactor;
       const targetScale = hovered && !hideHtml ? baseS * 1.1 : baseS;
-      pendulumRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.12);
+      pendulumRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), damp(12, dt));
     }
 
     if (labelWrapRef.current) {
@@ -1433,9 +1672,9 @@ function OrnamentNode({
   });
 
   const ballMaterialProps = {
-    color: isOpened ? "#ffd980" : colors.base,
-    emissive: isOpened ? "#ffc857" : hovered && !hideHtml ? "#c99a3b" : colors.emissive,
-    emissiveIntensity: isOpened ? 1.25 : hovered && !hideHtml ? 0.65 : 0.18,
+    color: isOpened ? colors.litBase : colors.base,
+    emissive: isOpened ? colors.litEmissive : hovered && !hideHtml ? "#c99a3b" : colors.emissive,
+    emissiveIntensity: isOpened ? 1.38 : hovered && !hideHtml ? 0.65 : 0.18,
     metalness: 0.74,
     roughness: 0.08,
     clearcoat: 1,
@@ -1522,7 +1761,13 @@ function OrnamentNode({
         </mesh>
 
         {isOpened && (
-          <pointLight position={[0, -0.37, 0]} color="#ffd278" intensity={0.9} distance={1.6} decay={2} />
+          <pointLight
+            position={[0, -0.37, 0]}
+            color={colors.lightColor}
+            intensity={1.25}
+            distance={1.85}
+            decay={2}
+          />
         )}
 
         <Html position={[0, -0.65, 0]} center distanceFactor={7.2} zIndexRange={[10, 0]}>
@@ -1534,14 +1779,14 @@ function OrnamentNode({
               onMouseLeave={() => setHovered(false)}
               tabIndex={hideHtml ? -1 : 0}
               aria-hidden={hideHtml}
-              className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.65)] cursor-pointer ${
+              className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
                 isOpened
-                  ? "bg-[#1a2e25]/90 border-[#f0d797]/85 text-[#fff6df] shadow-[0_0_20px_rgba(240,215,151,0.45)]"
-                  : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] hover:border-[#f5dc9b] hover:scale-105"
+                  ? `bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
+                  : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
               }`}
             >
               {isOpened ? (
-                <span className="text-[11px] text-[#f0d797]">✦</span>
+                <span className={`text-[11px] ${colors.starColor}`}>✦</span>
               ) : (
                 <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
               )}
@@ -1634,7 +1879,6 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-      // Piano perpendicolare alla camera posto ~1.9 unità davanti al centro dell'albero
       camera.getWorldDirection(planeNormal);
       planePoint.copy(camera.position).addScaledVector(planeNormal, 7.8);
       plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
@@ -1679,7 +1923,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 3 + i) * 0.002;
       positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
       positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
-      velocities[i * 3 + 1] -= dt * 0.26; // leggera gravità
+      velocities[i * 3 + 1] -= dt * 0.26;
       alphas[i] = Math.max(0, lives[i] * 0.9);
     }
 
@@ -1689,11 +1933,11 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 
     if (lightRef.current) {
       const recentlyMoved = active && performance.now() - lastMoveTime.current < 260;
-      lightRef.current.position.lerp(lastWorldPoint.current, 0.25);
+      lightRef.current.position.lerp(lastWorldPoint.current, damp(15, delta));
       lightRef.current.intensity = THREE.MathUtils.lerp(
         lightRef.current.intensity,
         recentlyMoved ? 1.35 : 0,
-        0.14
+        damp(9, delta)
       );
     }
   });
@@ -1716,16 +1960,18 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 }
 
 // ============================================================================
-// Controllo Camera: Prelude Orbit, Dolly-In, Macro Flight 85mm & Return
+// Controllo Camera: Damping Esponenziale 120fps + Dolly-In + Macro Flight
 // ============================================================================
 const DEFAULT_TARGET = new THREE.Vector3(0, -0.18, 0);
 
 function CameraRig({
   ignitionPhase,
+  ignitionStateRef,
   isModalOpen,
   macroPlacement,
 }: {
   ignitionPhase: IgnitionPhase;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   isModalOpen: boolean;
   macroPlacement: OrnamentPlacement | null;
 }) {
@@ -1736,9 +1982,10 @@ function CameraRig({
   const tangent = useMemo(() => new THREE.Vector3(), []);
   const wasMacro = useRef(false);
 
-  useFrame(() => {
+  useFrame((_, dt) => {
     const controls = controlsRef.current;
     if (!controls) return;
+    const f = damp(5.8, dt);
 
     if (macroPlacement) {
       wasMacro.current = true;
@@ -1753,19 +2000,18 @@ function CameraRig({
         .addScaledVector(tangent, 0.22)
         .add(new THREE.Vector3(0, 0.12, 0));
 
-      controls.target.lerp(desiredTarget, 0.085);
-      camera.position.lerp(desiredCamPos, 0.085);
+      controls.target.lerp(desiredTarget, damp(6.5, dt));
+      camera.position.lerp(desiredCamPos, damp(6.5, dt));
       controls.update();
       return;
     }
 
-    // Ritorno fluido dalla vista macro
     if (wasMacro.current) {
-      controls.target.lerp(DEFAULT_TARGET, 0.085);
+      controls.target.lerp(DEFAULT_TARGET, f);
       const currentHoriz = Math.hypot(camera.position.x, camera.position.z) || 1;
       const angle = Math.atan2(camera.position.x, camera.position.z);
       desiredCamPos.set(Math.sin(angle) * 9.7, 0.28, Math.cos(angle) * 9.7);
-      camera.position.lerp(desiredCamPos, 0.08);
+      camera.position.lerp(desiredCamPos, f);
       controls.update();
 
       if (Math.abs(currentHoriz - 9.7) < 0.08 && controls.target.distanceTo(DEFAULT_TARGET) < 0.04) {
@@ -1774,16 +2020,28 @@ function CameraRig({
       return;
     }
 
-    // Distanza in base alla fase d'accensione
-    const targetR = ignitionPhase === "prelude" ? 10.8 : 9.7;
-    const targetY = ignitionPhase === "prelude" ? -0.1 : 0.28;
+    const st = ignitionStateRef.current;
+    const targetR = st.phase === "prelude" ? 10.8 : 9.7;
+    const targetY = st.phase === "prelude" ? -0.1 : 0.28;
     const curR = Math.hypot(camera.position.x, camera.position.z);
+
+    if (st.phase === "igniting") {
+      // Leggera rotazione azimutale fluida durante la salita della spirale
+      const angle = Math.atan2(camera.position.x, camera.position.z) + dt * 0.18;
+      const nextR = THREE.MathUtils.lerp(curR, targetR, damp(2.4, dt));
+      camera.position.x = Math.sin(angle) * nextR;
+      camera.position.z = Math.cos(angle) * nextR;
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, damp(2.4, dt));
+      controls.update();
+      return;
+    }
+
     if (Math.abs(curR - targetR) > 0.02 || Math.abs(camera.position.y - targetY) > 0.02) {
-      const nextR = THREE.MathUtils.lerp(curR, targetR, 0.05);
+      const nextR = THREE.MathUtils.lerp(curR, targetR, damp(3.2, dt));
       const scale = nextR / Math.max(0.01, curR);
       camera.position.x *= scale;
       camera.position.z *= scale;
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 0.05);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, damp(3.2, dt));
       controls.update();
     }
   });
@@ -1802,27 +2060,27 @@ function CameraRig({
       dampingFactor={0.05}
       minPolarAngle={Math.PI * 0.34}
       maxPolarAngle={Math.PI * 0.54}
-      autoRotate={!isMacro && !isModalOpen}
+      autoRotate={!isMacro && !isModalOpen && ignitionPhase !== "igniting"}
       autoRotateSpeed={ignitionPhase === "prelude" ? 0.28 : 0.45}
     />
   );
 }
 
 // ============================================================================
-// Post-Processing con Vero Bokeh Ottico (DepthOfField) in Macro
+// Post-Processing con Vero Bokeh Ottico (DepthOfField) Damping 120fps
 // ============================================================================
 function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | null }) {
   const dofRef = useRef<DepthOfFieldEffect>(null);
 
-  useFrame(() => {
+  useFrame((_, dt) => {
     const dof = dofRef.current;
     if (!dof) return;
 
     const targetBokeh = macroPlacement ? 5.2 : 0;
-    dof.bokehScale = THREE.MathUtils.lerp(dof.bokehScale, targetBokeh, 0.1);
+    dof.bokehScale = THREE.MathUtils.lerp(dof.bokehScale, targetBokeh, damp(7.5, dt));
 
     if (macroPlacement && dof.target) {
-      dof.target.lerp(macroPlacement.worldBallCenter, 0.15);
+      dof.target.lerp(macroPlacement.worldBallCenter, damp(10, dt));
     }
   });
 
@@ -1843,6 +2101,31 @@ function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | n
 }
 
 // ============================================================================
+// Particelle Ambientali Oro Controllate via Ref
+// ============================================================================
+function GoldAmbientSparkles({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const [visible, setVisible] = useState(false);
+
+  useFrame(() => {
+    const show = getEffectiveSpiral(ignitionStateRef.current) > 0.25;
+    if (show !== visible) setVisible(show);
+  });
+
+  if (!visible) return null;
+
+  return (
+    <group ref={groupRef}>
+      <Sparkles count={50} scale={[5.5, 5.5, 5.5]} size={2.1} speed={0.3} opacity={0.58} color="#f2cf7e" />
+    </group>
+  );
+}
+
+// ============================================================================
 // Scena Principale Esportata
 // ============================================================================
 export function ChristmasTreeScene({
@@ -1852,8 +2135,7 @@ export function ChristmasTreeScene({
   focusedCardId,
   macroCardId,
   ignitionPhase,
-  holdProgress,
-  ignitionProgress,
+  ignitionStateRef,
   onSelectCard,
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
@@ -1871,17 +2153,6 @@ export function ChristmasTreeScene({
     return placements.find((p) => p.card.id === id) || null;
   }, [macroCardId, isModalOpen, focusedCardId, placements]);
 
-  // Calcola l'altezza Y raggiunta dall'onda d'accensione
-  const ignitionY =
-    ignitionPhase === "lit"
-      ? 3.2
-      : ignitionPhase === "igniting"
-        ? THREE.MathUtils.lerp(-2.1, 3.2, ignitionProgress)
-        : THREE.MathUtils.lerp(-2.3, -1.55, holdProgress);
-
-  const effectiveIgnitionProgress =
-    ignitionPhase === "lit" ? 1 : ignitionPhase === "igniting" ? ignitionProgress : 0;
-
   return (
     <div className="absolute inset-0 w-full h-full">
       <WebGLErrorBoundary>
@@ -1898,11 +2169,7 @@ export function ChristmasTreeScene({
           <color attach="background" args={["#040c09"]} />
           <fog attach="fog" args={["#040c09", 10.5, 22]} />
 
-          <Environment
-            resolution={256}
-            frames={1}
-            environmentIntensity={THREE.MathUtils.lerp(0.35, 1.15, effectiveIgnitionProgress)}
-          >
+          <Environment resolution={256} frames={1} environmentIntensity={0.45}>
             <color attach="background" args={["#06130e"]} />
             <Lightformer
               form="rect"
@@ -1938,19 +2205,15 @@ export function ChristmasTreeScene({
             />
           </Environment>
 
-          <SceneLighting ignitionProgress={effectiveIgnitionProgress} holdProgress={holdProgress} />
+          <SceneLighting ignitionStateRef={ignitionStateRef} />
 
           <group position={[0, TREE_OFFSET_Y, 0]} scale={TREE_SCALE}>
-            <TreeTrunkAndGifts ignitionProgress={effectiveIgnitionProgress} holdProgress={holdProgress} />
+            <TreeTrunkAndGifts ignitionStateRef={ignitionStateRef} />
             <RealisticFirFoliage />
-            <WarmFairyLightsAndGarland openedRatio={openedRatio} ignitionY={ignitionY} />
-            <IgnitionSpiralWave
-              ignitionPhase={ignitionPhase}
-              holdProgress={holdProgress}
-              ignitionProgress={ignitionProgress}
-            />
+            <WarmFairyLightsAndGarland openedRatio={openedRatio} ignitionStateRef={ignitionStateRef} />
+            <IgnitionSpiralWave ignitionStateRef={ignitionStateRef} />
             <LayeredSecondaryBaubles placements={placements} />
-            <ApexStar ignitionProgress={effectiveIgnitionProgress} />
+            <ApexStar ignitionStateRef={ignitionStateRef} />
 
             {placements.map((placement, idx) => (
               <OrnamentNode
@@ -1968,17 +2231,11 @@ export function ChristmasTreeScene({
           <MagicStardustTrail active={ignitionPhase === "lit" && !isModalOpen && !macroCardId} />
 
           <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
-          <Sparkles
-            count={50}
-            scale={[5.5, 5.5, 5.5]}
-            size={2.1}
-            speed={0.3}
-            opacity={0.6 * effectiveIgnitionProgress}
-            color="#f2cf7e"
-          />
+          <GoldAmbientSparkles ignitionStateRef={ignitionStateRef} />
 
           <CameraRig
             ignitionPhase={ignitionPhase}
+            ignitionStateRef={ignitionStateRef}
             isModalOpen={isModalOpen}
             macroPlacement={macroPlacement}
           />

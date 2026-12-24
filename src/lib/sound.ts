@@ -4,9 +4,24 @@
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private echoInput: GainNode | null = null;
   private enabled = true;
   private carillonTimer: number | null = null;
   private carillonStep = 0;
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      const unlock = () => {
+        if (this.ctx && (this.ctx.state as string) !== "running") {
+          this.ctx.resume().catch(() => {});
+        }
+      };
+      window.addEventListener("pointerup", unlock, { capture: true, passive: true });
+      window.addEventListener("touchend", unlock, { capture: true, passive: true });
+      window.addEventListener("click", unlock, { capture: true, passive: true });
+      window.addEventListener("keydown", unlock, { capture: true, passive: true });
+    }
+  }
 
   public setEnabled(value: boolean) {
     this.enabled = value;
@@ -31,11 +46,37 @@ class SoundEngine {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.setupEchoBus(this.ctx);
     }
-    if (this.ctx.state === "suspended") {
+    if ((this.ctx.state as string) !== "running") {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private setupEchoBus(ctx: AudioContext) {
+    const input = ctx.createGain();
+    const delay = ctx.createDelay(1.0);
+    delay.delayTime.setValueAtTime(0.27, ctx.currentTime);
+
+    const feedback = ctx.createGain();
+    feedback.gain.setValueAtTime(0.25, ctx.currentTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1900, ctx.currentTime);
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.setValueAtTime(0.32, ctx.currentTime);
+
+    input.connect(delay);
+    delay.connect(filter);
+    filter.connect(feedback);
+    feedback.connect(delay);
+    filter.connect(wetGain);
+    wetGain.connect(ctx.destination);
+
+    this.echoInput = input;
   }
 
   public playPaperRustle(duration = 0.24, volume = 0.08) {
@@ -80,11 +121,12 @@ class SoundEngine {
     osc.frequency.setValueAtTime(520 + progress * 380, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.014, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.022, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+    if (this.echoInput) gain.connect(this.echoInput);
     osc.start(now);
     osc.stop(now + 0.18);
   }
@@ -96,45 +138,70 @@ class SoundEngine {
     const now = ctx.currentTime;
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(3600, now);
+    filter.frequency.setValueAtTime(3800, now);
     filter.connect(ctx.destination);
+    if (this.echoInput) filter.connect(this.echoInput);
 
-    // 8 note ascendenti di celesta/arpa mentre la spirale sale
-    const cascade = [261.63, 329.63, 392.0, 493.88, 523.25, 659.25, 783.99, 1046.5];
-    cascade.forEach((freq, idx) => {
+    // 16 note scintillanti in accelerazione lungo i ~2.0s della salita + micro-impulsi sub-armonici
+    const scaleNotes = [
+      261.63, 293.66, 329.63, 392.0, 440.0, 493.88, 523.25, 587.33,
+      659.25, 783.99, 880.0, 987.77, 1046.5, 1174.66, 1318.51, 1567.98,
+    ];
+
+    let offset = 0;
+    for (let i = 0; i < 16; i++) {
+      const stepDur = 0.145 - i * 0.0042; // accelera dolcemente
+      const start = now + offset;
+      offset += stepDur;
+
+      // Nota celesta
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const start = now + idx * 0.21;
       osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.setValueAtTime(scaleNotes[i], start);
 
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.032, start + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.95);
+      gain.gain.exponentialRampToValueAtTime(0.036, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.78);
 
       osc.connect(gain);
       gain.connect(filter);
       osc.start(start);
-      osc.stop(start + 1.0);
-    });
+      osc.stop(start + 0.82);
 
-    // Accordo pieno e caldo quando la spirale accende la Stella (~1.75s)
+      // Micro-impulso sub-armonico caldo (72 Hz -> 138 Hz) per risonanza fisica su smartphone
+      const subOsc = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      subOsc.type = "sine";
+      subOsc.frequency.setValueAtTime(72 + i * 4.4, start);
+
+      subGain.gain.setValueAtTime(0.0001, start);
+      subGain.gain.exponentialRampToValueAtTime(0.055, start + 0.012);
+      subGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.085);
+
+      subOsc.connect(subGain);
+      subGain.connect(ctx.destination);
+      subOsc.start(start);
+      subOsc.stop(start + 0.095);
+    }
+
+    // Accordo pieno e caldo quando la spirale accende la Stella (~1.85s)
     const apexChord = [523.25, 659.25, 783.99, 987.77, 1318.51];
     apexChord.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const start = now + 1.75 + idx * 0.035;
+      const start = now + 1.85 + idx * 0.035;
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.04 / (idx * 0.25 + 1), start + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.6);
+      gain.gain.exponentialRampToValueAtTime(0.048 / (idx * 0.25 + 1), start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.75);
 
       osc.connect(gain);
       gain.connect(filter);
       osc.start(start);
-      osc.stop(start + 1.65);
+      osc.stop(start + 1.8);
     });
   }
 
@@ -182,7 +249,7 @@ class SoundEngine {
     osc.frequency.setValueAtTime(440 + progress * 220, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.012, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.02, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
 
     osc.connect(gain);
@@ -196,13 +263,13 @@ class SoundEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    // Accordo maggiore caldo con nona (Do5, Mi5, Sol5, Si5, Re6)
     const notes = [523.25, 659.25, 783.99, 987.77, 1174.66];
 
     const masterFilter = ctx.createBiquadFilter();
     masterFilter.type = "lowpass";
     masterFilter.frequency.setValueAtTime(3200, now);
     masterFilter.connect(ctx.destination);
+    if (this.echoInput) masterFilter.connect(this.echoInput);
 
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
@@ -213,7 +280,7 @@ class SoundEngine {
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.042 / (idx * 0.28 + 1), start + 0.024);
+      gain.gain.exponentialRampToValueAtTime(0.048 / (idx * 0.28 + 1), start + 0.024);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.35);
 
       osc.connect(gain);
@@ -223,49 +290,77 @@ class SoundEngine {
     });
   }
 
-  private playCarillonNote(freq: number) {
+  private playCarillonNote(freq: number, bassFreq?: number) {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || (ctx.state as string) !== "running") return;
     const now = ctx.currentTime;
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.setValueAtTime(3400, now);
     filter.connect(ctx.destination);
+    if (this.echoInput) filter.connect(this.echoInput);
 
-    const osc = ctx.createOscillator();
-    const overtone = ctx.createOscillator();
-    const gain = ctx.createGain();
+    // 1. Corpo caldo fondamentale
+    const fund = ctx.createOscillator();
+    const fundGain = ctx.createGain();
+    fund.type = "sine";
+    fund.frequency.setValueAtTime(freq, now);
+    fundGain.gain.setValueAtTime(0.0001, now);
+    fundGain.gain.exponentialRampToValueAtTime(0.095, now + 0.014);
+    fundGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
+    fund.connect(fundGain);
+    fundGain.connect(filter);
+    fund.start(now);
+    fund.stop(now + 1.7);
 
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, now);
+    // 2. Ottava cristallina
+    const oct = ctx.createOscillator();
+    const octGain = ctx.createGain();
+    oct.type = "sine";
+    oct.frequency.setValueAtTime(freq * 2, now);
+    octGain.gain.setValueAtTime(0.0001, now);
+    octGain.gain.exponentialRampToValueAtTime(0.042, now + 0.01);
+    octGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+    oct.connect(octGain);
+    octGain.connect(filter);
+    oct.start(now);
+    oct.stop(now + 1.0);
 
-    overtone.type = "sine";
-    overtone.frequency.setValueAtTime(freq * 2, now);
+    // 3. Transiente metallico del dentino del carillon
+    const tine = ctx.createOscillator();
+    const tineGain = ctx.createGain();
+    tine.type = "sine";
+    tine.frequency.setValueAtTime(freq * 3, now);
+    tineGain.gain.setValueAtTime(0.0001, now);
+    tineGain.gain.exponentialRampToValueAtTime(0.018, now + 0.004);
+    tineGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    tine.connect(tineGain);
+    tineGain.connect(filter);
+    tine.start(now);
+    tine.stop(now + 0.1);
 
-    const overtoneGain = ctx.createGain();
-    overtoneGain.gain.setValueAtTime(0.18, now);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.02, now + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
-
-    osc.connect(gain);
-    overtone.connect(overtoneGain);
-    overtoneGain.connect(gain);
-    gain.connect(filter);
-
-    osc.start(now);
-    overtone.start(now);
-    osc.stop(now + 1.5);
-    overtone.stop(now + 1.5);
+    // 4. Basso caldo d'accompagnamento ogni 4 note
+    if (bassFreq) {
+      const bass = ctx.createOscillator();
+      const bassGain = ctx.createGain();
+      bass.type = "sine";
+      bass.frequency.setValueAtTime(bassFreq, now);
+      bassGain.gain.setValueAtTime(0.0001, now);
+      bassGain.gain.exponentialRampToValueAtTime(0.055, now + 0.04);
+      bassGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.1);
+      bass.connect(bassGain);
+      bassGain.connect(filter);
+      bass.start(now);
+      bass.stop(now + 2.15);
+    }
   }
 
   public startCarillon() {
     if (!this.enabled || this.carillonTimer !== null) return;
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
 
-    // Lento arpeggio natalizio in Do maggiore / La minore
     const melody = [
       523.25, // C5
       659.25, // E5
@@ -289,18 +384,32 @@ class SoundEngine {
       783.99, // G5
     ];
 
+    const bassCycle = [261.63, 220.0, 174.61, 196.0]; // C4, A3, F3, G3
+
     const tick = () => {
       if (!this.enabled) {
         this.stopCarillon();
         return;
       }
-      const freq = melody[this.carillonStep % melody.length];
-      this.playCarillonNote(freq);
+      const step = this.carillonStep;
+      const freq = melody[step % melody.length];
+      const bassFreq = step % 4 === 0 ? bassCycle[Math.floor(step / 4) % bassCycle.length] : undefined;
+      this.playCarillonNote(freq, bassFreq);
       this.carillonStep++;
     };
 
-    tick();
-    this.carillonTimer = window.setInterval(tick, 640);
+    if ((ctx.state as string) !== "running") {
+      ctx
+        .resume()
+        .then(() => {
+          if (this.carillonTimer !== null) tick();
+        })
+        .catch(() => {});
+    } else {
+      tick();
+    }
+
+    this.carillonTimer = window.setInterval(tick, 620);
   }
 
   public stopCarillon() {

@@ -1,13 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "framer-motion";
 import { Music, RotateCcw, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
-import { NATALE_CONFIG, type BigliettoFamiglia } from "./biglietti";
-import { ChristmasTreeScene, type IgnitionPhase } from "./components/ChristmasTreeScene";
+import { NATALE_CONFIG, type BigliettoFamiglia, type ColoreSigillo } from "./biglietti";
+import {
+  ChristmasTreeScene,
+  type IgnitionLiveState,
+  type IgnitionPhase,
+} from "./components/ChristmasTreeScene";
 import { InvitationModal } from "./components/InvitationModal";
 import { soundEngine } from "./lib/sound";
+import { haptics } from "./lib/haptics";
 
 const STORAGE_KEY = "natale_2026_opened_ids_v2";
 const IGNITE_RING_CIRCUMFERENCE = 2 * Math.PI * 44; // r = 44 -> 276.46
+
+const DOCK_LIT_STYLES: Record<ColoreSigillo, { dot: string; border: string }> = {
+  bordeaux: {
+    dot: "bg-[#ff3b5c] shadow-[0_0_9px_rgba(255,59,92,0.95)]",
+    border: "bg-[#ff3b5c]/15 text-[#ffeef2] border-[#ff6b84]/55",
+  },
+  bosco: {
+    dot: "bg-[#24f09d] shadow-[0_0_9px_rgba(36,240,157,0.95)]",
+    border: "bg-[#24f09d]/15 text-[#ebfff6] border-[#5ef5b8]/55",
+  },
+  oro: {
+    dot: "bg-[#f0d797] shadow-[0_0_9px_rgba(240,215,151,0.95)]",
+    border: "bg-[#c9a45c]/20 text-[#fff3d1] border-[#f0d797]/55",
+  },
+};
 
 function loadOpenedIds(): Set<string> {
   try {
@@ -26,9 +46,16 @@ export function App() {
 
   // Regia accensione: "prelude" -> "igniting" -> "lit"
   const [ignitionPhase, setIgnitionPhase] = useState<IgnitionPhase>("prelude");
-  const [holdProgress, setHoldProgress] = useState<number>(0);
-  const [ignitionProgress, setIgnitionProgress] = useState<number>(0);
   const [isHoldingIgnite, setIsHoldingIgnite] = useState<boolean>(false);
+
+  // MotionValue + Ref mutabile per 120fps senza re-render React
+  const holdMV = useMotionValue(0);
+  const holdDashOffset = useTransform(holdMV, [0, 1], [IGNITE_RING_CIRCUMFERENCE, 0]);
+  const ignitionStateRef = useRef<IgnitionLiveState>({
+    phase: "prelude",
+    hold: 0,
+    spiral: 0,
+  });
 
   const [activeCard, setActiveCard] = useState<BigliettoFamiglia | null>(null);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
@@ -37,6 +64,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const holdRafRef = useRef<number | null>(null);
+  const decayRafRef = useRef<number | null>(null);
   const igniteRafRef = useRef<number | null>(null);
   const macroTimerRef = useRef<number | null>(null);
   const lastShimmerBucket = useRef<number>(-1);
@@ -63,7 +91,9 @@ export function App() {
   useEffect(() => {
     return () => {
       soundEngine.stopCarillon();
+      haptics.stop();
       if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+      if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
       if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
       if (macroTimerRef.current) window.clearTimeout(macroTimerRef.current);
     };
@@ -90,7 +120,7 @@ export function App() {
     }
   }, [cards]);
 
-  // Coreografia a 2 tempi: Volo Macro 3D (620ms) -> Apertura Busta
+  // Coreografia a 2 tempi: Volo Macro 3D (440ms) -> Apertura Busta
   const handleSelectCard = useCallback((card: BigliettoFamiglia) => {
     if (macroTimerRef.current) {
       window.clearTimeout(macroTimerRef.current);
@@ -102,15 +132,14 @@ export function App() {
     macroTimerRef.current = window.setTimeout(() => {
       macroTimerRef.current = null;
       setActiveCard(card);
-    }, 620);
+    }, 440);
   }, []);
 
-  // Se c'era un deep link pendente, aprilo appena l'albero è acceso
   useEffect(() => {
     if (ignitionPhase === "lit" && pendingDeepLinkCard) {
       const target = pendingDeepLinkCard;
       setPendingDeepLinkCard(null);
-      const timer = window.setTimeout(() => handleSelectCard(target), 350);
+      const timer = window.setTimeout(() => handleSelectCard(target), 320);
       return () => window.clearTimeout(timer);
     }
   }, [ignitionPhase, pendingDeepLinkCard, handleSelectCard]);
@@ -124,7 +153,6 @@ export function App() {
     setMacroCardId(null);
   }, []);
 
-  // Chiusura rapida con ESC
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -136,77 +164,107 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeCard, macroCardId, closeAllCardViews]);
 
-  // Avvia la spirale d'accensione (2.2s)
+  const activateCarillonIfEnabled = useCallback(() => {
+    if (soundEnabled && !soundEngine.isCarillonPlaying()) {
+      soundEngine.startCarillon();
+      setCarillonOn(true);
+    }
+  }, [soundEnabled]);
+
+  // Spirale continua da spiralStart (~0.16) a 1.0 in 2.05s senza reset
   const startIgnitionSequence = useCallback(() => {
     if (holdRafRef.current) {
       cancelAnimationFrame(holdRafRef.current);
       holdRafRef.current = null;
     }
-    setIsHoldingIgnite(false);
-    setHoldProgress(1);
-    setIgnitionPhase("igniting");
-    setIgnitionProgress(0);
-
-    if (navigator.vibrate) {
-      navigator.vibrate([20, 30, 25]);
+    if (decayRafRef.current) {
+      cancelAnimationFrame(decayRafRef.current);
+      decayRafRef.current = null;
     }
+
+    setIsHoldingIgnite(false);
+    holdMV.set(1);
+
+    const startSpiral = Math.max(0.16, ignitionStateRef.current.spiral);
+    ignitionStateRef.current = { phase: "igniting", hold: 1, spiral: startSpiral };
+    setIgnitionPhase("igniting");
+
+    haptics.spiralClimb();
     soundEngine.playGrandIgnitionCascade();
 
     const startTime = performance.now();
-    const duration = 2200;
+    const duration = 2050;
 
     const tick = (now: number) => {
       const raw = Math.min(1, (now - startTime) / duration);
-      // Easing morbido in uscita
-      const eased = 1 - Math.pow(1 - raw, 2.2);
-      setIgnitionProgress(eased);
+      // Curva fluida cubica morbida in uscita
+      const eased = 1 - Math.pow(1 - raw, 2.4);
+      const nextSpiral = startSpiral + (1 - startSpiral) * eased;
+
+      ignitionStateRef.current.spiral = nextSpiral;
 
       if (raw < 1) {
         igniteRafRef.current = requestAnimationFrame(tick);
       } else {
         igniteRafRef.current = null;
-        setIgnitionProgress(1);
+        ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1 };
         setIgnitionPhase("lit");
+        activateCarillonIfEnabled();
       }
     };
 
     igniteRafRef.current = requestAnimationFrame(tick);
-  }, []);
+  }, [activateCarillonIfEnabled, holdMV]);
 
   const handleSkipIntro = useCallback(() => {
+    soundEngine.ensureContext();
     if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+    if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
     if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+
     setIsHoldingIgnite(false);
-    setHoldProgress(1);
-    setIgnitionProgress(1);
+    holdMV.set(1);
+    ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1 };
     setIgnitionPhase("lit");
-  }, []);
+    activateCarillonIfEnabled();
+  }, [activateCarillonIfEnabled, holdMV]);
 
   const handleReplayIgnition = useCallback(() => {
     closeAllCardViews();
+    soundEngine.stopCarillon();
+    setCarillonOn(false);
     setFocusedCardId(null);
-    setHoldProgress(0);
-    setIgnitionProgress(0);
+    holdMV.set(0);
+    ignitionStateRef.current = { phase: "prelude", hold: 0, spiral: 0 };
     setIgnitionPhase("prelude");
-  }, [closeAllCardViews]);
+  }, [closeAllCardViews, holdMV]);
 
-  // Pressione continua sul bottone "Tieni premuto per accendere l'albero" (~1.05s)
+  // Pressione continua (~900ms) con haptics e decelerazione morbida al rilascio
   const beginHoldIgnite = useCallback(() => {
-    if (ignitionPhase !== "prelude") return;
+    if (ignitionStateRef.current.phase !== "prelude") return;
+    if (decayRafRef.current) {
+      cancelAnimationFrame(decayRafRef.current);
+      decayRafRef.current = null;
+    }
+
     soundEngine.ensureContext();
     setIsHoldingIgnite(true);
     lastShimmerBucket.current = -1;
 
-    const start = performance.now();
-    const duration = 1050;
+    const initialHold = ignitionStateRef.current.hold;
+    const duration = 900;
+    const start = performance.now() - initialHold * duration;
 
     const step = (now: number) => {
       const p = Math.min(1, (now - start) / duration);
-      setHoldProgress(p);
+      holdMV.set(p);
+      ignitionStateRef.current.hold = p;
+      ignitionStateRef.current.spiral = p * 0.16;
 
-      const bucket = Math.floor(p * 4);
+      const bucket = Math.floor(p * 5);
       if (bucket > lastShimmerBucket.current && p < 0.98) {
         lastShimmerBucket.current = bucket;
+        haptics.holdStep(p);
         soundEngine.playIgnitionShimmer(p);
       }
 
@@ -219,17 +277,42 @@ export function App() {
     };
 
     holdRafRef.current = requestAnimationFrame(step);
-  }, [ignitionPhase, startIgnitionSequence]);
+  }, [holdMV, startIgnitionSequence]);
 
   const cancelHoldIgnite = useCallback(() => {
-    if (ignitionPhase !== "prelude") return;
+    if (ignitionStateRef.current.phase !== "prelude") return;
     if (holdRafRef.current) {
       cancelAnimationFrame(holdRafRef.current);
       holdRafRef.current = null;
     }
     setIsHoldingIgnite(false);
-    setHoldProgress(0);
-  }, [ignitionPhase]);
+
+    // Decadimento morbido verso 0 invece di scattare
+    const fromHold = ignitionStateRef.current.hold;
+    if (fromHold <= 0.005) {
+      holdMV.set(0);
+      ignitionStateRef.current.hold = 0;
+      ignitionStateRef.current.spiral = 0;
+      return;
+    }
+
+    animate(holdMV, 0, { duration: 0.32, ease: [0.22, 1, 0.36, 1] });
+    const startDecay = performance.now();
+    const decayDur = 320;
+    const stepDecay = (now: number) => {
+      if (ignitionStateRef.current.phase !== "prelude") return;
+      const t = Math.min(1, (now - startDecay) / decayDur);
+      const val = fromHold * (1 - t);
+      ignitionStateRef.current.hold = val;
+      ignitionStateRef.current.spiral = val * 0.16;
+      if (t < 1) {
+        decayRafRef.current = requestAnimationFrame(stepDecay);
+      } else {
+        decayRafRef.current = null;
+      }
+    };
+    decayRafRef.current = requestAnimationFrame(stepDecay);
+  }, [holdMV]);
 
   const handleMarkOpened = useCallback((card: BigliettoFamiglia) => {
     setOpenedIds((prev) => {
@@ -277,8 +360,7 @@ export function App() {
         focusedCardId={focusedCardId}
         macroCardId={macroCardId}
         ignitionPhase={ignitionPhase}
-        holdProgress={holdProgress}
-        ignitionProgress={ignitionProgress}
+        ignitionStateRef={ignitionStateRef}
         onSelectCard={handleSelectCard}
       />
 
@@ -313,6 +395,7 @@ export function App() {
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                     e.preventDefault();
+                    soundEngine.ensureContext();
                     startIgnitionSequence();
                   }
                 }}
@@ -326,7 +409,7 @@ export function App() {
               >
                 <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
                   <circle cx="50" cy="50" r="44" fill="none" stroke="rgba(240,215,151,0.24)" strokeWidth="1.8" />
-                  <circle
+                  <motion.circle
                     cx="50"
                     cy="50"
                     r="44"
@@ -335,8 +418,10 @@ export function App() {
                     strokeWidth="2.6"
                     strokeLinecap="round"
                     strokeDasharray={IGNITE_RING_CIRCUMFERENCE}
-                    strokeDashoffset={IGNITE_RING_CIRCUMFERENCE * (1 - holdProgress)}
-                    style={{ filter: "drop-shadow(0 0 8px rgba(245,217,142,0.85))" }}
+                    style={{
+                      strokeDashoffset: holdDashOffset,
+                      filter: "drop-shadow(0 0 8px rgba(245,217,142,0.85))",
+                    }}
                   />
                 </svg>
 
@@ -365,7 +450,6 @@ export function App() {
       <AnimatePresence>
         {ignitionPhase === "lit" && (
           <>
-            {/* Controlli Audio + Carillon in alto a destra */}
             <motion.div
               key="hud-controls"
               initial={{ opacity: 0, y: -10 }}
@@ -415,7 +499,6 @@ export function App() {
               </button>
             </motion.div>
 
-            {/* Header Editoriale */}
             <motion.header
               key="hud-header"
               initial={{ opacity: 0, y: -14 }}
@@ -461,7 +544,6 @@ export function App() {
               </div>
             </motion.header>
 
-            {/* Family Dock in basso */}
             <motion.nav
               key="hud-dock"
               initial={{ opacity: 0, y: 16 }}
@@ -474,22 +556,21 @@ export function App() {
               <div className="pointer-events-auto max-w-full flex items-center gap-1.5 px-2.5 py-2 rounded-full bg-[#071510]/75 border border-[#c9a45c]/28 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.55)] overflow-x-auto no-scrollbar">
                 {cards.map((card) => {
                   const isOpened = openedIds.has(card.id);
+                  const style = DOCK_LIT_STYLES[card.sigillo] || DOCK_LIT_STYLES.oro;
                   return (
                     <button
                       key={card.id}
                       type="button"
                       onClick={() => handleSelectCard(card)}
-                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-serif-luxury text-[15px] transition-all shrink-0 cursor-pointer ${
+                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-serif-luxury text-[15px] transition-all shrink-0 cursor-pointer border ${
                         isOpened
-                          ? "bg-[#c9a45c]/20 text-[#fff3d1] border border-[#f0d797]/50"
-                          : "text-[#f4ebd8]/80 hover:text-[#fff6e0] hover:bg-white/5 border border-transparent"
+                          ? style.border
+                          : "text-[#f4ebd8]/80 hover:text-[#fff6e0] hover:bg-white/5 border-transparent"
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          isOpened
-                            ? "bg-[#f0d797] shadow-[0_0_8px_rgba(240,215,151,0.95)]"
-                            : "bg-[#c9a45c]/40"
+                          isOpened ? style.dot : "bg-[#c9a45c]/40"
                         }`}
                       />
                       <span>{card.nome}</span>
