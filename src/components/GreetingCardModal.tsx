@@ -100,7 +100,7 @@ export function GreetingCardModal({
 
   return (
     <motion.div
-      className="fixed inset-0 z-40 flex items-center justify-center px-4 py-5 bg-[#030a07]/82 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center px-4 py-5 bg-[radial-gradient(circle_at_center,rgba(4,12,9,0.26)_0%,rgba(3,9,7,0.74)_100%)] overflow-y-auto"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

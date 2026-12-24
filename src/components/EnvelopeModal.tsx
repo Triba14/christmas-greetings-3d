@@ -158,7 +158,7 @@ export function EnvelopeModal({ card, dateLabel, onClose, onOpened }: EnvelopeMo
 
   return (
     <motion.div
-      className="fixed inset-0 z-40 flex items-center justify-center px-4 py-6 bg-[#030a07]/80 backdrop-blur-md"
+      className="fixed inset-0 z-40 flex items-center justify-center px-4 py-6 bg-[radial-gradient(circle_at_center,rgba(4,12,9,0.26)_0%,rgba(3,9,7,0.74)_100%)]"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

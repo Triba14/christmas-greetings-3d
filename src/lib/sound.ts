@@ -69,6 +69,108 @@ class SoundEngine {
     noise.start();
   }
 
+  public playIgnitionShimmer(progress: number) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(520 + progress * 380, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.014, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  public playGrandIgnitionCascade() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(3600, now);
+    filter.connect(ctx.destination);
+
+    // 8 note ascendenti di celesta/arpa mentre la spirale sale
+    const cascade = [261.63, 329.63, 392.0, 493.88, 523.25, 659.25, 783.99, 1046.5];
+    cascade.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.21;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.032, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.95);
+
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(start);
+      osc.stop(start + 1.0);
+    });
+
+    // Accordo pieno e caldo quando la spirale accende la Stella (~1.75s)
+    const apexChord = [523.25, 659.25, 783.99, 987.77, 1318.51];
+    apexChord.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + 1.75 + idx * 0.035;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.04 / (idx * 0.25 + 1), start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.6);
+
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(start);
+      osc.stop(start + 1.65);
+    });
+  }
+
+  public playCameraSwoosh() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const duration = 0.32;
+    const sampleCount = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.sin((i / sampleCount) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(420, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(980, ctx.currentTime + 0.16);
+    filter.frequency.exponentialRampToValueAtTime(340, ctx.currentTime + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.025, ctx.currentTime + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start();
+  }
+
   public playSealProgressTick(progress: number) {
     const ctx = this.ensureContext();
     if (!ctx) return;

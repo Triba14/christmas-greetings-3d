@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Music, RotateCcw, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
 import { NATALE_CONFIG, type BigliettoFamiglia } from "./biglietti";
-import { ChristmasTreeScene } from "./components/ChristmasTreeScene";
+import { ChristmasTreeScene, type IgnitionPhase } from "./components/ChristmasTreeScene";
 import { EnvelopeModal } from "./components/EnvelopeModal";
 import { GreetingCardModal } from "./components/GreetingCardModal";
 import { soundEngine } from "./lib/sound";
 
 const STORAGE_KEY = "natale_2026_opened_ids_v2";
+const IGNITE_RING_CIRCUMFERENCE = 2 * Math.PI * 44; // r = 44 -> 276.46
 
 function loadOpenedIds(): Set<string> {
   try {
@@ -23,10 +24,24 @@ export function App() {
   const [openedIds, setOpenedIds] = useState<Set<string>>(() => loadOpenedIds());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(NATALE_CONFIG.suoniAttiviDefault !== false);
   const [carillonOn, setCarillonOn] = useState<boolean>(false);
+
+  // Regia accensione: "prelude" -> "igniting" -> "lit"
+  const [ignitionPhase, setIgnitionPhase] = useState<IgnitionPhase>("prelude");
+  const [holdProgress, setHoldProgress] = useState<number>(0);
+  const [ignitionProgress, setIgnitionProgress] = useState<number>(0);
+  const [isHoldingIgnite, setIsHoldingIgnite] = useState<boolean>(false);
+
   const [envelopeCard, setEnvelopeCard] = useState<BigliettoFamiglia | null>(null);
   const [openCard, setOpenCard] = useState<BigliettoFamiglia | null>(null);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  const [macroCardId, setMacroCardId] = useState<string | null>(null);
+  const [pendingDeepLinkCard, setPendingDeepLinkCard] = useState<BigliettoFamiglia | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const holdRafRef = useRef<number | null>(null);
+  const igniteRafRef = useRef<number | null>(null);
+  const macroTimerRef = useRef<number | null>(null);
+  const lastShimmerBucket = useRef<number>(-1);
 
   const cards = NATALE_CONFIG.BIGLIETTI;
 
@@ -50,6 +65,9 @@ export function App() {
   useEffect(() => {
     return () => {
       soundEngine.stopCarillon();
+      if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+      if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+      if (macroTimerRef.current) window.clearTimeout(macroTimerRef.current);
     };
   }, []);
 
@@ -61,7 +79,7 @@ export function App() {
     }
   }, [openedIds]);
 
-  // Deep link (?per=mamma oppure #mamma)
+  // Deep link (?per=mamma oppure #mamma): si apre dopo l'accensione
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const hashId = window.location.hash ? window.location.hash.replace(/^#/, "") : "";
@@ -70,29 +88,151 @@ export function App() {
 
     const match = cards.find((c) => c.id.toLowerCase() === targetId);
     if (match) {
-      const timer = window.setTimeout(() => {
-        setFocusedCardId(match.id);
-        setEnvelopeCard(match);
-      }, 360);
-      return () => window.clearTimeout(timer);
+      setPendingDeepLinkCard(match);
     }
   }, [cards]);
+
+  // Coreografia a 2 tempi: Volo Macro 3D (620ms) -> Apertura Busta
+  const handleSelectCard = useCallback((card: BigliettoFamiglia) => {
+    if (macroTimerRef.current) {
+      window.clearTimeout(macroTimerRef.current);
+    }
+    setFocusedCardId(card.id);
+    setMacroCardId(card.id);
+    soundEngine.playCameraSwoosh();
+
+    macroTimerRef.current = window.setTimeout(() => {
+      macroTimerRef.current = null;
+      setEnvelopeCard(card);
+    }, 620);
+  }, []);
+
+  // Se c'era un deep link pendente, aprilo appena l'albero è acceso
+  useEffect(() => {
+    if (ignitionPhase === "lit" && pendingDeepLinkCard) {
+      const target = pendingDeepLinkCard;
+      setPendingDeepLinkCard(null);
+      const timer = window.setTimeout(() => handleSelectCard(target), 350);
+      return () => window.clearTimeout(timer);
+    }
+  }, [ignitionPhase, pendingDeepLinkCard, handleSelectCard]);
+
+  const closeAllCardViews = useCallback(() => {
+    if (macroTimerRef.current) {
+      window.clearTimeout(macroTimerRef.current);
+      macroTimerRef.current = null;
+    }
+    setOpenCard(null);
+    setEnvelopeCard(null);
+    setMacroCardId(null);
+  }, []);
 
   // Chiusura rapida con ESC
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (openCard) setOpenCard(null);
-      else if (envelopeCard) setEnvelopeCard(null);
+      if (openCard || envelopeCard || macroCardId) {
+        closeAllCardViews();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openCard, envelopeCard]);
+  }, [openCard, envelopeCard, macroCardId, closeAllCardViews]);
 
-  const handleSelectCard = useCallback((card: BigliettoFamiglia) => {
-    setFocusedCardId(card.id);
-    setEnvelopeCard(card);
+  // Avvia la spirale d'accensione (2.2s)
+  const startIgnitionSequence = useCallback(() => {
+    if (holdRafRef.current) {
+      cancelAnimationFrame(holdRafRef.current);
+      holdRafRef.current = null;
+    }
+    setIsHoldingIgnite(false);
+    setHoldProgress(1);
+    setIgnitionPhase("igniting");
+    setIgnitionProgress(0);
+
+    if (navigator.vibrate) {
+      navigator.vibrate([20, 30, 25]);
+    }
+    soundEngine.playGrandIgnitionCascade();
+
+    const startTime = performance.now();
+    const duration = 2200;
+
+    const tick = (now: number) => {
+      const raw = Math.min(1, (now - startTime) / duration);
+      // Easing morbido in uscita
+      const eased = 1 - Math.pow(1 - raw, 2.2);
+      setIgnitionProgress(eased);
+
+      if (raw < 1) {
+        igniteRafRef.current = requestAnimationFrame(tick);
+      } else {
+        igniteRafRef.current = null;
+        setIgnitionProgress(1);
+        setIgnitionPhase("lit");
+      }
+    };
+
+    igniteRafRef.current = requestAnimationFrame(tick);
   }, []);
+
+  const handleSkipIntro = useCallback(() => {
+    if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+    if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+    setIsHoldingIgnite(false);
+    setHoldProgress(1);
+    setIgnitionProgress(1);
+    setIgnitionPhase("lit");
+  }, []);
+
+  const handleReplayIgnition = useCallback(() => {
+    closeAllCardViews();
+    setFocusedCardId(null);
+    setHoldProgress(0);
+    setIgnitionProgress(0);
+    setIgnitionPhase("prelude");
+  }, [closeAllCardViews]);
+
+  // Pressione continua sul bottone "Tieni premuto per accendere l'albero" (~1.05s)
+  const beginHoldIgnite = useCallback(() => {
+    if (ignitionPhase !== "prelude") return;
+    soundEngine.ensureContext();
+    setIsHoldingIgnite(true);
+    lastShimmerBucket.current = -1;
+
+    const start = performance.now();
+    const duration = 1050;
+
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      setHoldProgress(p);
+
+      const bucket = Math.floor(p * 4);
+      if (bucket > lastShimmerBucket.current && p < 0.98) {
+        lastShimmerBucket.current = bucket;
+        soundEngine.playIgnitionShimmer(p);
+      }
+
+      if (p >= 1) {
+        holdRafRef.current = null;
+        startIgnitionSequence();
+        return;
+      }
+      holdRafRef.current = requestAnimationFrame(step);
+    };
+
+    holdRafRef.current = requestAnimationFrame(step);
+  }, [ignitionPhase, startIgnitionSequence]);
+
+  const cancelHoldIgnite = useCallback(() => {
+    if (ignitionPhase !== "prelude") return;
+    if (holdRafRef.current) {
+      cancelAnimationFrame(holdRafRef.current);
+      holdRafRef.current = null;
+    }
+    setIsHoldingIgnite(false);
+    setHoldProgress(0);
+  }, [ignitionPhase]);
 
   const handleEnvelopeOpened = useCallback((card: BigliettoFamiglia) => {
     setOpenedIds((prev) => {
@@ -140,113 +280,232 @@ export function App() {
         openedIds={openedIds}
         isModalOpen={isModalOpen}
         focusedCardId={focusedCardId}
+        macroCardId={macroCardId}
+        ignitionPhase={ignitionPhase}
+        holdProgress={holdProgress}
+        ignitionProgress={ignitionProgress}
         onSelectCard={handleSelectCard}
       />
 
-      {/* Controlli Audio + Carillon in alto a destra */}
-      <div className="fixed top-[max(14px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-30 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={handleToggleCarillon}
-          aria-label="Attiva o disattiva Carillon di Vigilia"
-          aria-pressed={carillonOn}
-          title="Carillon di Vigilia"
-          className={`w-10 h-10 rounded-full grid place-items-center backdrop-blur-md border transition-all cursor-pointer ${
-            carillonOn
-              ? "bg-[#c9a45c]/25 border-[#f0d797]/75 text-[#fff4d4] shadow-[0_0_16px_rgba(240,215,151,0.35)]"
-              : "bg-[#091914]/65 border-[#c9a45c]/30 text-[#f0d797]/80 hover:border-[#f0d797]/70 hover:text-[#f0d797]"
-          }`}
-        >
-          <Music className="w-4 h-4" />
-        </button>
+      {/* Overlay Rituale d'Ingresso ("Hold to Ignite") */}
+      <AnimatePresence>
+        {ignitionPhase === "prelude" && (
+          <motion.div
+            key="prelude-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.65 }}
+            className="fixed inset-0 z-30 flex flex-col items-center justify-between py-[max(28px,env(safe-area-inset-top))] pb-[max(28px,env(safe-area-inset-bottom))] px-6 pointer-events-none"
+          >
+            <div className="text-center mt-2">
+              <p className="font-sans-luxury text-[11px] tracking-[0.3em] uppercase text-[#a8c5e0]/80 mb-1.5">
+                {NATALE_CONFIG.data}
+              </p>
+              <h1 className="font-serif-luxury font-medium text-[clamp(2.1rem,6vw,3rem)] leading-[1.05] text-[#f4f1ea] drop-shadow-[0_4px_26px_rgba(125,164,204,0.28)]">
+                {NATALE_CONFIG.titolo}
+              </h1>
+            </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            const next = !soundEnabled;
-            setSoundEnabled(next);
-            notify(next ? "Suoni attivati" : "Suoni disattivati");
-          }}
-          aria-label="Attiva o disattiva suoni"
-          aria-pressed={soundEnabled}
-          title="Suoni"
-          className="w-10 h-10 rounded-full grid place-items-center bg-[#091914]/65 border border-[#c9a45c]/30 text-[#f0d797]/85 backdrop-blur-md hover:border-[#f0d797]/70 hover:text-[#f0d797] transition-colors cursor-pointer"
-        >
-          {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-        </button>
-      </div>
-
-      {/* Header Editoriale (pointer-events-none per non bloccare la rotazione 3D) */}
-      <header className="fixed top-0 inset-x-0 z-20 pt-[max(18px,env(safe-area-inset-top))] px-4 text-center pointer-events-none">
-        <p className="font-sans-luxury text-[10.5px] sm:text-[11px] tracking-[0.28em] uppercase text-[#f0d797]/80 mb-1">
-          {NATALE_CONFIG.data}
-        </p>
-        <h1 className="font-serif-luxury font-medium text-[clamp(1.9rem,5.5vw,2.7rem)] leading-[1.06] text-[#fbf4e4] drop-shadow-[0_2px_22px_rgba(240,215,151,0.22)]">
-          {NATALE_CONFIG.titolo}
-        </h1>
-        <p className="font-serif-luxury italic text-[clamp(0.95rem,3vw,1.1rem)] text-[#f4ebd8]/75 mt-1">
-          {NATALE_CONFIG.sottotitolo}
-        </p>
-
-        <div
-          className={`mt-2.5 inline-flex items-center gap-2 px-3.5 py-1 rounded-full backdrop-blur-md pointer-events-auto border transition-all duration-500 ${
-            allOpened
-              ? "bg-[#1a2e25]/80 border-[#f0d797]/75 shadow-[0_0_20px_rgba(240,215,151,0.3)]"
-              : "bg-[#091914]/65 border-[#c9a45c]/25"
-          }`}
-        >
-          <SparklesIcon className="w-3 h-3 text-[#f0d797]" />
-          <span className="font-sans-luxury text-[11px] tracking-[0.12em] uppercase text-[#f0d797]/90">
-            {allOpened
-              ? "Albero tutto acceso · Buon Natale"
-              : `${openedCount} / ${cards.length} luci accese`}
-          </span>
-          {openedCount > 0 && (
-            <button
-              type="button"
-              onClick={handleResetLights}
-              title="Azzera luci"
-              aria-label="Azzera luci"
-              className="ml-1 pl-2 border-l border-[#c9a45c]/25 text-[#f0d797]/65 hover:text-[#f0d797] transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Family Dock in basso */}
-      <nav
-        aria-label="Selezione rapida familiare"
-        className="fixed bottom-[max(14px,env(safe-area-inset-bottom))] inset-x-0 z-20 flex justify-center px-3 pointer-events-none"
-      >
-        <div className="pointer-events-auto max-w-full flex items-center gap-1.5 px-2.5 py-2 rounded-full bg-[#071510]/75 border border-[#c9a45c]/28 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.55)] overflow-x-auto no-scrollbar">
-          {cards.map((card) => {
-            const isOpened = openedIds.has(card.id);
-            return (
-              <button
-                key={card.id}
+            <div className="flex flex-col items-center gap-4 pointer-events-auto mb-2">
+              {/* Emblema Scintilla d'Oro Tattile */}
+              <motion.button
                 type="button"
-                onClick={() => handleSelectCard(card)}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-serif-luxury text-[15px] transition-all shrink-0 cursor-pointer ${
-                  isOpened
-                    ? "bg-[#c9a45c]/20 text-[#fff3d1] border border-[#f0d797]/50"
-                    : "text-[#f4ebd8]/80 hover:text-[#fff6e0] hover:bg-white/5 border border-transparent"
+                onPointerDown={beginHoldIgnite}
+                onPointerUp={cancelHoldIgnite}
+                onPointerCancel={cancelHoldIgnite}
+                onPointerLeave={cancelHoldIgnite}
+                onKeyDown={(e) => {
+                  if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                    e.preventDefault();
+                    startIgnitionSequence();
+                  }
+                }}
+                animate={
+                  isHoldingIgnite
+                    ? { scale: 0.94 }
+                    : { scale: [1, 1.04, 1], transition: { repeat: Infinity, duration: 2.8, ease: "easeInOut" } }
+                }
+                aria-label="Tieni premuto per accendere l'albero"
+                className="relative w-24 h-24 rounded-full grid place-items-center touch-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0d797]"
+              >
+                <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
+                  <circle cx="50" cy="50" r="44" fill="none" stroke="rgba(240,215,151,0.24)" strokeWidth="1.8" />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    fill="none"
+                    stroke="#f5d98e"
+                    strokeWidth="2.6"
+                    strokeLinecap="round"
+                    strokeDasharray={IGNITE_RING_CIRCUMFERENCE}
+                    strokeDashoffset={IGNITE_RING_CIRCUMFERENCE * (1 - holdProgress)}
+                    style={{ filter: "drop-shadow(0 0 8px rgba(245,217,142,0.85))" }}
+                  />
+                </svg>
+
+                <span className="w-14 h-14 rounded-full grid place-items-center bg-[radial-gradient(circle,rgba(245,217,142,0.28)_0%,rgba(12,26,20,0.72)_72%)] border border-[#e7ca87]/55 shadow-[0_0_28px_rgba(240,215,151,0.28)]">
+                  <SparklesIcon className="w-5 h-5 text-[#f5d98e]" />
+                </span>
+              </motion.button>
+
+              <p className="font-serif-luxury italic text-[1.08rem] text-[#f4ebd8]/85 text-center drop-shadow">
+                Tieni premuto per accendere l'albero
+              </p>
+
+              <button
+                type="button"
+                onClick={handleSkipIntro}
+                className="mt-1 px-3 py-1 font-sans-luxury text-[10.5px] tracking-[0.18em] uppercase text-[#f4ebd8]/45 hover:text-[#f0d797]/85 transition-colors cursor-pointer"
+              >
+                Salta intro
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* HUD Completo (appare dopo l'accensione dell'albero) */}
+      <AnimatePresence>
+        {ignitionPhase === "lit" && (
+          <>
+            {/* Controlli Audio + Carillon in alto a destra */}
+            <motion.div
+              key="hud-controls"
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.6 }}
+              className="fixed top-[max(14px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-30 flex items-center gap-2"
+            >
+              <button
+                type="button"
+                onClick={handleReplayIgnition}
+                aria-label="Rivivi accensione"
+                title="Rivivi accensione"
+                className="w-10 h-10 rounded-full grid place-items-center bg-[#091914]/65 border border-[#c9a45c]/30 text-[#f0d797]/80 backdrop-blur-md hover:border-[#f0d797]/70 hover:text-[#f0d797] transition-colors cursor-pointer"
+              >
+                <SparklesIcon className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleCarillon}
+                aria-label="Attiva o disattiva Carillon di Vigilia"
+                aria-pressed={carillonOn}
+                title="Carillon di Vigilia"
+                className={`w-10 h-10 rounded-full grid place-items-center backdrop-blur-md border transition-all cursor-pointer ${
+                  carillonOn
+                    ? "bg-[#c9a45c]/25 border-[#f0d797]/75 text-[#fff4d4] shadow-[0_0_16px_rgba(240,215,151,0.35)]"
+                    : "bg-[#091914]/65 border-[#c9a45c]/30 text-[#f0d797]/80 hover:border-[#f0d797]/70 hover:text-[#f0d797]"
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isOpened
-                      ? "bg-[#f0d797] shadow-[0_0_8px_rgba(240,215,151,0.95)]"
-                      : "bg-[#c9a45c]/40"
-                  }`}
-                />
-                <span>{card.nome}</span>
+                <Music className="w-4 h-4" />
               </button>
-            );
-          })}
-        </div>
-      </nav>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  notify(next ? "Suoni attivati" : "Suoni disattivati");
+                }}
+                aria-label="Attiva o disattiva suoni"
+                aria-pressed={soundEnabled}
+                title="Suoni"
+                className="w-10 h-10 rounded-full grid place-items-center bg-[#091914]/65 border border-[#c9a45c]/30 text-[#f0d797]/85 backdrop-blur-md hover:border-[#f0d797]/70 hover:text-[#f0d797] transition-colors cursor-pointer"
+              >
+                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
+            </motion.div>
+
+            {/* Header Editoriale */}
+            <motion.header
+              key="hud-header"
+              initial={{ opacity: 0, y: -14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.7 }}
+              className="fixed top-0 inset-x-0 z-20 pt-[max(18px,env(safe-area-inset-top))] px-4 text-center pointer-events-none"
+            >
+              <p className="font-sans-luxury text-[10.5px] sm:text-[11px] tracking-[0.28em] uppercase text-[#f0d797]/80 mb-1">
+                {NATALE_CONFIG.data}
+              </p>
+              <h1 className="font-serif-luxury font-medium text-[clamp(1.9rem,5.5vw,2.7rem)] leading-[1.06] text-[#fbf4e4] drop-shadow-[0_2px_22px_rgba(240,215,151,0.22)]">
+                {NATALE_CONFIG.titolo}
+              </h1>
+              <p className="font-serif-luxury italic text-[clamp(0.95rem,3vw,1.1rem)] text-[#f4ebd8]/75 mt-1">
+                {NATALE_CONFIG.sottotitolo}
+              </p>
+
+              <div
+                className={`mt-2.5 inline-flex items-center gap-2 px-3.5 py-1 rounded-full backdrop-blur-md pointer-events-auto border transition-all duration-500 ${
+                  allOpened
+                    ? "bg-[#1a2e25]/80 border-[#f0d797]/75 shadow-[0_0_20px_rgba(240,215,151,0.3)]"
+                    : "bg-[#091914]/65 border-[#c9a45c]/25"
+                }`}
+              >
+                <SparklesIcon className="w-3 h-3 text-[#f0d797]" />
+                <span className="font-sans-luxury text-[11px] tracking-[0.12em] uppercase text-[#f0d797]/90">
+                  {allOpened
+                    ? "Albero tutto acceso · Buon Natale"
+                    : `${openedCount} / ${cards.length} luci accese`}
+                </span>
+                {openedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetLights}
+                    title="Azzera luci"
+                    aria-label="Azzera luci"
+                    className="ml-1 pl-2 border-l border-[#c9a45c]/25 text-[#f0d797]/65 hover:text-[#f0d797] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </motion.header>
+
+            {/* Family Dock in basso */}
+            <motion.nav
+              key="hud-dock"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.7, delay: 0.12 }}
+              aria-label="Selezione rapida familiare"
+              className="fixed bottom-[max(14px,env(safe-area-inset-bottom))] inset-x-0 z-20 flex justify-center px-3 pointer-events-none"
+            >
+              <div className="pointer-events-auto max-w-full flex items-center gap-1.5 px-2.5 py-2 rounded-full bg-[#071510]/75 border border-[#c9a45c]/28 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.55)] overflow-x-auto no-scrollbar">
+                {cards.map((card) => {
+                  const isOpened = openedIds.has(card.id);
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => handleSelectCard(card)}
+                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-serif-luxury text-[15px] transition-all shrink-0 cursor-pointer ${
+                        isOpened
+                          ? "bg-[#c9a45c]/20 text-[#fff3d1] border border-[#f0d797]/50"
+                          : "text-[#f4ebd8]/80 hover:text-[#fff6e0] hover:bg-white/5 border border-transparent"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isOpened
+                            ? "bg-[#f0d797] shadow-[0_0_8px_rgba(240,215,151,0.95)]"
+                            : "bg-[#c9a45c]/40"
+                        }`}
+                      />
+                      <span>{card.nome}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.nav>
+          </>
+        )}
+      </AnimatePresence>
 
       {/* Modali Framer Motion */}
       <AnimatePresence>
@@ -255,7 +514,7 @@ export function App() {
             key={`env-${envelopeCard.id}`}
             card={envelopeCard}
             dateLabel={NATALE_CONFIG.data}
-            onClose={() => setEnvelopeCard(null)}
+            onClose={closeAllCardViews}
             onOpened={handleEnvelopeOpened}
           />
         )}
@@ -266,7 +525,7 @@ export function App() {
             card={openCard}
             dateLabel={NATALE_CONFIG.data}
             signature={NATALE_CONFIG.firma}
-            onClose={() => setOpenCard(null)}
+            onClose={closeAllCardViews}
             onNotify={notify}
           />
         )}

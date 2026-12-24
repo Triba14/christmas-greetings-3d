@@ -10,18 +10,28 @@ import {
 } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
+import { Bloom, DepthOfField, EffectComposer, Vignette } from "@react-three/postprocessing";
+import type { DepthOfFieldEffect } from "postprocessing";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type { BigliettoFamiglia, ColoreSigillo } from "../biglietti";
+
+export type IgnitionPhase = "prelude" | "igniting" | "lit";
 
 interface ChristmasTreeSceneProps {
   cards: BigliettoFamiglia[];
   openedIds: Set<string>;
   isModalOpen: boolean;
   focusedCardId: string | null;
+  macroCardId: string | null;
+  ignitionPhase: IgnitionPhase;
+  holdProgress: number;
+  ignitionProgress: number;
   onSelectCard: (card: BigliettoFamiglia) => void;
 }
+
+const TREE_OFFSET_Y = -0.58;
+const TREE_SCALE = 0.93;
 
 // Profilo conico armonioso dell'abete (palco più basso a y = -1.78, cima a y = +2.36)
 function getTreeRadiusAtY(y: number): number {
@@ -117,7 +127,6 @@ function createPineSprigTexture(): THREE.CanvasTexture {
     const dy = ey - sy;
     const baseAngle = Math.atan2(dy, dx);
 
-    // Rametto legnoso
     ctx.strokeStyle = "#523522";
     ctx.lineWidth = 4.5;
     ctx.lineCap = "round";
@@ -126,7 +135,6 @@ function createPineSprigTexture(): THREE.CanvasTexture {
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    // Aghi lungo entrambi i lati
     for (let i = 0; i < needleCount; i++) {
       const t = 0.08 + (i / needleCount) * 0.92;
       const px = sx + dx * t;
@@ -141,14 +149,10 @@ function createPineSprigTexture(): THREE.CanvasTexture {
       }
     }
 
-    // Ciuffo terminale
     drawNeedle(ex, ey, baseAngle, maxLen * 0.68, 5.5, "#78c292", "#b0f0c6");
   };
 
-  // Stelo centrale dal basso (256, 492) verso l'alto (256, 52)
   drawStemAndNeedles(256, 492, 256, 52, 42, 74);
-
-  // 4 ramificazioni laterali simmetriche inclinate a ±36°
   drawStemAndNeedles(256, 410, 128, 258, 22, 62);
   drawStemAndNeedles(256, 410, 384, 258, 22, 62);
   drawStemAndNeedles(256, 290, 152, 148, 18, 54);
@@ -187,8 +191,6 @@ function buildCrossedSprigGeometry(): THREE.BufferGeometry {
       const rx = lx * cos;
       const rz = lx * sin;
       positions.push(rx, ly, rz);
-
-      // Normale morbida emisferica verso l'esterno/alto per illuminazione vellutata a 360°
       const n = new THREE.Vector3(rx * 1.3, 0.75, rz * 1.3 + 0.45).normalize();
       normals.push(n.x, n.y, n.z);
       uvs.push(u, v);
@@ -266,6 +268,75 @@ function createLuxuryBaubleTextures(): { bumpMap: THREE.CanvasTexture; roughness
 }
 
 // ============================================================================
+// Illuminazione Dinamica: Penombra Lunare -> Luce Calda Natalizia
+// ============================================================================
+function SceneLighting({
+  ignitionProgress,
+  holdProgress,
+}: {
+  ignitionProgress: number;
+  holdProgress: number;
+}) {
+  const warmth = THREE.MathUtils.clamp(ignitionProgress * 1.15, 0, 1);
+  const preWarm = holdProgress * 0.22;
+  const goldStrength = Math.max(warmth, preWarm);
+
+  return (
+    <>
+      {/* Penombra lunare fredda di base che poi si fonde con il calore dell'albero */}
+      <hemisphereLight
+        args={[
+          warmth > 0.35 ? "#cfe3d6" : "#7da4cc",
+          warmth > 0.35 ? "#1a2a1e" : "#081318",
+          THREE.MathUtils.lerp(0.32, 0.58, warmth),
+        ]}
+      />
+      <ambientLight intensity={THREE.MathUtils.lerp(0.14, 0.34, warmth)} color="#dce8e0" />
+      <directionalLight
+        position={[-4, 7, -3]}
+        intensity={THREE.MathUtils.lerp(0.95, 0.45, warmth)}
+        color="#9ec3eb"
+      />
+      <directionalLight
+        position={[4.5, 6, 5]}
+        intensity={THREE.MathUtils.lerp(0.28, 1.0, warmth)}
+        color="#fff2db"
+      />
+
+      {/* 4 luci calde attorno alla chioma che si accendono dal basso verso l'alto */}
+      <pointLight
+        position={[0, -1.6, 2.3]}
+        intensity={2.2 * Math.max(preWarm * 1.6, THREE.MathUtils.smoothstep(ignitionProgress, 0.0, 0.35))}
+        color="#ffd894"
+        distance={6.0}
+        decay={2}
+      />
+      <pointLight
+        position={[0, -1.2, -2.4]}
+        intensity={2.4 * THREE.MathUtils.smoothstep(ignitionProgress, 0.1, 0.5)}
+        color="#ffca70"
+        distance={6.5}
+        decay={2}
+      />
+      <pointLight
+        position={[-2.2, 0.2, 2.0]}
+        intensity={2.6 * THREE.MathUtils.smoothstep(ignitionProgress, 0.35, 0.75)}
+        color="#ffca70"
+        distance={6.5}
+        decay={2}
+      />
+      <pointLight
+        position={[2.2, 0.8, 2.2]}
+        intensity={3.0 * Math.max(goldStrength * 0.25, THREE.MathUtils.smoothstep(ignitionProgress, 0.5, 0.95))}
+        color="#ffca70"
+        distance={6.5}
+        decay={2}
+      />
+    </>
+  );
+}
+
+// ============================================================================
 // 1. Tronco, Tappeto Sotto-Albero & 6 Pacchetti Regalo Visibili
 // ============================================================================
 function GiftBox({
@@ -327,12 +398,10 @@ function CylinderHatBox({
         <cylinderGeometry args={[radius, radius, height, 28]} />
         <meshStandardMaterial color={boxColor} roughness={0.35} metalness={0.65} envMapIntensity={1.4} />
       </mesh>
-      {/* Coperchio */}
       <mesh position={[0, height * 0.4, 0]}>
         <cylinderGeometry args={[radius + 0.012, radius + 0.012, height * 0.22, 28]} />
         <meshStandardMaterial color={boxColor} roughness={0.32} metalness={0.72} envMapIntensity={1.5} />
       </mesh>
-      {/* Nastro */}
       <mesh>
         <boxGeometry args={[radius * 2 + 0.02, height + 0.016, radius * 0.24]} />
         <meshStandardMaterial color={ribbonColor} roughness={0.28} metalness={0.6} envMapIntensity={1.3} />
@@ -345,28 +414,31 @@ function CylinderHatBox({
   );
 }
 
-function TreeTrunkAndGifts() {
+function TreeTrunkAndGifts({
+  ignitionProgress,
+  holdProgress,
+}: {
+  ignitionProgress: number;
+  holdProgress: number;
+}) {
+  const giftLightIntensity = 1.9 * Math.max(holdProgress * 0.45, THREE.MathUtils.smoothstep(ignitionProgress, 0, 0.35));
+
   return (
     <group>
-      {/* Tronco conico in legno caldo */}
       <mesh position={[0, -0.15, 0]}>
         <cylinderGeometry args={[0.036, 0.23, 4.54, 16]} />
         <meshStandardMaterial color="#422819" roughness={0.9} metalness={0.04} envMapIntensity={0.2} />
       </mesh>
 
-      {/* Tappeto sotto-albero (Tree Skirt) + Pedana + 6 Regali di lusso */}
       <group position={[0, -2.42, 0]}>
-        {/* Tappeto velluto bordeaux scuro */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
           <circleGeometry args={[2.02, 64]} />
           <meshStandardMaterial color="#2a0e13" roughness={0.88} metalness={0.05} envMapIntensity={0.25} />
         </mesh>
-        {/* Anello esterno bosco */}
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[2.36, 64]} />
           <meshStandardMaterial color="#081a13" roughness={0.65} metalness={0.2} transparent opacity={0.94} />
         </mesh>
-        {/* Doppi filetti in oro spazzolato */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
           <ringGeometry args={[1.99, 2.02, 96]} />
           <meshBasicMaterial color="#d8b467" transparent opacity={0.58} side={THREE.DoubleSide} />
@@ -376,7 +448,6 @@ function TreeTrunkAndGifts() {
           <meshBasicMaterial color="#c9a45c" transparent opacity={0.28} side={THREE.DoubleSide} />
         </mesh>
 
-        {/* 6 pacchetti regalo ben visibili attorno al tronco */}
         <GiftBox
           position={[-0.78, 0, 0.92]}
           rotationY={0.42}
@@ -420,15 +491,14 @@ function TreeTrunkAndGifts() {
           ribbonColor="#1b593e"
         />
 
-        {/* Luce calda dedicata sotto-chioma per illuminare tronco e regali */}
-        <pointLight position={[0, 0.37, 0.5]} color="#ffc978" intensity={1.9} distance={3.5} decay={2} />
+        <pointLight position={[0, 0.37, 0.5]} color="#ffc978" intensity={giftLightIntensity} distance={3.5} decay={2} />
       </group>
     </group>
   );
 }
 
 // ============================================================================
-// 2. Chioma Botanica Morbida di Abete Nordmann (Rami + 3.200 Rametti Aghi)
+// 2. Chioma Botanica Morbida di Abete Nordmann
 // ============================================================================
 function RealisticFirFoliage() {
   const foliageRef = useRef<THREE.InstancedMesh>(null);
@@ -476,7 +546,6 @@ function RealisticFirFoliage() {
         const branchLen = maxR * (0.94 + rand() * 0.09);
         const droop = THREE.MathUtils.lerp(-0.16, 0.14, Math.pow(h, 1.1));
 
-        // Ramo strutturale interno in legno
         const startPos = new THREE.Vector3(cosA * 0.04, yBase + 0.03, sinA * 0.04);
         const endPos = new THREE.Vector3(cosA * branchLen * 0.78, yBase + droop * 0.7, sinA * branchLen * 0.78);
         const branchMid = startPos.clone().add(endPos).multiplyScalar(0.5);
@@ -487,7 +556,6 @@ function RealisticFirFoliage() {
         matrix.compose(branchMid, quat, scaleVec);
         wMats.push(matrix.clone());
 
-        // Rametti botanici lungo il ramo
         const sprigsPerBranch = Math.max(4, Math.round(THREE.MathUtils.lerp(12, 4, h)));
         const baseScale = THREE.MathUtils.lerp(1.22, 0.56, h);
 
@@ -530,7 +598,6 @@ function RealisticFirFoliage() {
       }
     }
 
-    // Ciuffo apicale morbido attorno alla punta
     for (let k = 0; k < 14; k++) {
       const a = (k / 14) * Math.PI * 2;
       pos.set(Math.cos(a) * 0.02, 2.24, Math.sin(a) * 0.02);
@@ -567,13 +634,11 @@ function RealisticFirFoliage() {
 
   return (
     <group>
-      {/* Rami legnosi interni */}
       <instancedMesh ref={woodRef} args={[undefined, undefined, woodMatrices.length]}>
         <cylinderGeometry args={[0.01, 0.022, 1, 6]} />
         <meshStandardMaterial color="#4a2e1d" roughness={0.9} metalness={0.04} envMapIntensity={0.2} />
       </instancedMesh>
 
-      {/* Rametti botanici di aghi d'abete */}
       <instancedMesh ref={foliageRef} args={[sprigGeo, undefined, foliageMatrices.length]}>
         <meshStandardMaterial
           map={sprigTexture}
@@ -590,46 +655,64 @@ function RealisticFirFoliage() {
 }
 
 // ============================================================================
-// 3. Lucine a Doppio Livello Ordinato + Ghirlanda di Perle a Festoni Morbidi
+// 3. Lucine Sincronizzate con l'Onda d'Accensione + Ghirlanda di Perle
 // ============================================================================
 const FAIRY_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uIgnitionY;
   attribute float aScale;
   attribute float aPhase;
   varying float vTwinkle;
+  varying float vPosY;
 
   void main() {
+    vPosY = position.y;
     vTwinkle = 0.68 + 0.32 * sin(uTime * 2.2 + aPhase);
+    float lit = smoothstep(position.y - 0.28, position.y + 0.05, uIgnitionY);
+    float flash = exp(-pow((uIgnitionY - position.y) * 3.2, 2.0));
+
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle);
+    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle + flash * 0.65) * max(0.01, lit);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const FAIRY_FRAGMENT = /* glsl */ `
   uniform float uOpenedRatio;
+  uniform float uIgnitionY;
   varying float vTwinkle;
+  varying float vPosY;
 
   void main() {
+    float lit = smoothstep(vPosY - 0.28, vPosY + 0.05, uIgnitionY);
+    if (lit < 0.01) discard;
+
     float dist = length(gl_PointCoord - vec2(0.5));
     if (dist > 0.5) discard;
 
     float halo = pow(1.0 - dist * 2.0, 2.5);
     float core = smoothstep(0.22, 0.0, dist);
+    float flash = exp(-pow((uIgnitionY - vPosY) * 3.2, 2.0)) * 0.85;
 
     vec3 warmAmber = vec3(1.5, 1.05, 0.42);
     vec3 warmWhite = vec3(2.4, 1.85, 1.05);
 
-    float boost = 1.0 + uOpenedRatio * 0.38;
+    float boost = 1.0 + uOpenedRatio * 0.38 + flash;
     vec3 col = (warmAmber * halo * 1.15 + warmWhite * core * 1.35) * (0.78 + 0.45 * vTwinkle) * boost;
-    float alpha = clamp(halo * 0.9 + core, 0.0, 1.0);
+    float alpha = clamp((halo * 0.9 + core) * lit, 0.0, 1.0);
 
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
-function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
+function WarmFairyLightsAndGarland({
+  openedRatio,
+  ignitionY,
+}: {
+  openedRatio: number;
+  ignitionY: number;
+}) {
   const materialRef = useRef<THREE.ShaderMaterial>(null);
   const beadsRef = useRef<THREE.InstancedMesh>(null);
 
@@ -648,12 +731,11 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       return seed / 4294967296;
     };
 
-    // 9 festoni simmetrici a catenaria (10 archetti per giro)
     const turns = 9.0;
     for (let i = 0; i < outerCount; i++) {
       const t = i / (outerCount - 1);
       const angle = t * Math.PI * 2 * turns;
-      const arch = Math.abs(Math.sin(angle * 5.0)); // 10 archetti regolari per giro
+      const arch = Math.abs(Math.sin(angle * 5.0));
       const swag = -0.075 * (1 - arch);
       const y = 2.28 - t * 4.02 + swag;
       const r = getTreeRadiusAtY(y) + 0.035;
@@ -666,7 +748,6 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       phases[i] = rand() * Math.PI * 2;
     }
 
-    // 95 lucine calde interne vicino al tronco (0.28..0.52 * R) per profondità calda
     for (let j = 0; j < innerCount; j++) {
       const idx = outerCount + j;
       const h = (j + 0.5) / innerCount;
@@ -691,9 +772,9 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       uTime: { value: 0 },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uOpenedRatio: { value: 0 },
+      uIgnitionY: { value: -2.3 },
     };
 
-    // Ghirlanda di perle d'oro: 7 ordini regolari a festoni morbidi (10 archetti per giro)
     const beadCount = 240;
     const bMats: THREE.Matrix4[] = [];
     const m = new THREE.Matrix4();
@@ -729,6 +810,7 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
   useFrame((state) => {
     if (!materialRef.current) return;
     materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
+    materialRef.current.uniforms.uIgnitionY.value = ignitionY;
     materialRef.current.uniforms.uOpenedRatio.value = THREE.MathUtils.lerp(
       materialRef.current.uniforms.uOpenedRatio.value,
       openedRatio,
@@ -766,12 +848,143 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
 }
 
 // ============================================================================
+// Spirale 3D di Polvere d'Oro Ascendente ("Hold to Ignite")
+// ============================================================================
+const SPIRAL_VERTEX = /* glsl */ `
+  uniform float uPixelRatio;
+  attribute float aSize;
+  attribute float aAlpha;
+  varying float vAlpha;
+
+  void main() {
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (135.0 / -mvPos.z);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const SPIRAL_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    float d = length(gl_PointCoord - vec2(0.5));
+    if (d > 0.5) discard;
+    float soft = pow(1.0 - d * 2.0, 2.0);
+    vec3 gold = vec3(2.3, 1.75, 0.78);
+    gl_FragColor = vec4(gold * (0.8 + soft), soft * vAlpha);
+  }
+`;
+
+function IgnitionSpiralWave({
+  ignitionPhase,
+  holdProgress,
+  ignitionProgress,
+}: {
+  ignitionPhase: IgnitionPhase;
+  holdProgress: number;
+  ignitionProgress: number;
+}) {
+  const count = 140;
+  const lightRef = useRef<THREE.PointLight>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const { geo, positions, alphas, sizes, uniforms } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const alp = new Float32Array(count);
+    const sz = new Float32Array(count);
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
+    g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+
+    return {
+      geo: g,
+      positions: pos,
+      alphas: alp,
+      sizes: sz,
+      uniforms: {
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      },
+    };
+  }, []);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const active = ignitionPhase === "igniting" || (ignitionPhase === "prelude" && holdProgress > 0.01);
+
+    if (!active) {
+      if (lightRef.current) lightRef.current.intensity = 0;
+      for (let i = 0; i < count; i++) alphas[i] = 0;
+      geo.attributes.aAlpha.needsUpdate = true;
+      return;
+    }
+
+    const headProgress = ignitionPhase === "igniting" ? ignitionProgress : holdProgress * 0.08;
+    const turns = 3.5;
+
+    for (let i = 0; i < count; i++) {
+      const trailOffset = i / count;
+      const p = headProgress - trailOffset * 0.24;
+      if (p < 0 || p > 1.02) {
+        alphas[i] = 0;
+        continue;
+      }
+      const clampedP = THREE.MathUtils.clamp(p, 0, 1);
+      const y = THREE.MathUtils.lerp(-1.85, 2.8, clampedP);
+      const baseR = clampedP > 0.9 ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.04, (clampedP - 0.9) * 10) : getTreeRadiusAtY(y) + 0.14;
+      const angle = clampedP * Math.PI * 2 * turns + t * 1.4;
+      const jitter = Math.sin(i * 12.7 + t * 6) * 0.045 * trailOffset;
+
+      positions[i * 3] = Math.cos(angle) * (baseR + jitter);
+      positions[i * 3 + 1] = y + Math.cos(i * 7.3 + t * 5) * 0.04 * trailOffset;
+      positions[i * 3 + 2] = Math.sin(angle) * (baseR + jitter);
+
+      alphas[i] = (1 - trailOffset) * (ignitionPhase === "igniting" ? 0.95 : 0.75 * holdProgress);
+      sizes[i] = (1 - trailOffset * 0.65) * 1.6;
+    }
+
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+
+    if (lightRef.current) {
+      const hy = THREE.MathUtils.lerp(-1.85, 2.8, headProgress);
+      const hr = getTreeRadiusAtY(hy) + 0.22;
+      const ha = headProgress * Math.PI * 2 * turns + t * 1.4;
+      lightRef.current.position.set(Math.cos(ha) * hr, hy, Math.sin(ha) * hr);
+      lightRef.current.intensity = ignitionPhase === "igniting" ? 4.2 : 2.2 * holdProgress;
+    }
+  });
+
+  return (
+    <group>
+      <pointLight ref={lightRef} color="#ffd982" distance={4.5} decay={2} intensity={0} />
+      <points geometry={geo} frustumCulled={false}>
+        <shaderMaterial
+          ref={matRef}
+          vertexShader={SPIRAL_VERTEX}
+          fragmentShader={SPIRAL_FRAGMENT}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+    </group>
+  );
+}
+
+// ============================================================================
 // 4. Ornamenti Secondari a 2 Profondità (Anti-Collisione con Palline Famiglia)
 // ============================================================================
 interface OrnamentPlacement {
   card: BigliettoFamiglia;
   hookPosition: [number, number, number];
-  ballCenter: THREE.Vector3;
+  ballCenterLocal: THREE.Vector3;
+  worldBallCenter: THREE.Vector3;
+  radialDir: THREE.Vector3;
   scaleFactor: number;
   azimuth: number;
 }
@@ -801,9 +1014,8 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
     const s = new THREE.Vector3();
 
     const isClearOfFamily = (pos: THREE.Vector3) =>
-      placements.every((pl) => pl.ballCenter.distanceTo(pos) >= 0.42);
+      placements.every((pl) => pl.ballCenterLocal.distanceTo(pos) >= 0.42);
 
-    // 22 sfere medie interne satinate (0.58 * R)
     for (let i = 0; i < 22; i++) {
       const t = 0.08 + (i / 21) * 0.82;
       const y = -1.65 + t * 3.55;
@@ -818,7 +1030,6 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
       mCols.push(midPalette[i % midPalette.length]);
     }
 
-    // ~34 micro-decorazioni esterne (0.90 * R) filtrate da collisioni
     for (let i = 0; i < 42 && tMats.length < 34; i++) {
       const t = 0.06 + (i / 41) * 0.86;
       const y = -1.68 + t * 3.7;
@@ -874,10 +1085,11 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
 }
 
 // ============================================================================
-// 5. Puntale Architettonico: Stella di Betlemme 3D Sfaccettata + Finial + Spirale
+// 5. Puntale Architettonico con Flare di Accensione
 // ============================================================================
-function ApexStar() {
+function ApexStar({ ignitionProgress }: { ignitionProgress: number }) {
   const starGroupRef = useRef<THREE.Group>(null);
+  const coreMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const spiralGeo = useMemo(() => {
     const pts: THREE.Vector3[] = [];
@@ -894,8 +1106,23 @@ function ApexStar() {
   }, []);
 
   useFrame((state) => {
-    if (!starGroupRef.current) return;
-    starGroupRef.current.rotation.y = state.clock.elapsedTime * 0.34;
+    if (starGroupRef.current) {
+      starGroupRef.current.rotation.y = state.clock.elapsedTime * 0.34;
+    }
+    if (coreMatRef.current) {
+      let targetIntensity = 0.05;
+      if (ignitionProgress >= 0.86) {
+        // Picco flare celeste a 0.92 che si assesta a 2.5
+        const tAfter = (ignitionProgress - 0.86) / 0.14;
+        const flare = Math.sin(Math.min(1, tAfter) * Math.PI) * 2.1;
+        targetIntensity = 2.5 + flare;
+      }
+      coreMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
+        coreMatRef.current.emissiveIntensity,
+        targetIntensity,
+        0.18
+      );
+    }
   });
 
   const gold24kProps = {
@@ -906,7 +1133,7 @@ function ApexStar() {
     clearcoatRoughness: 0.1,
     envMapIntensity: 2.5,
     emissive: "#b88424",
-    emissiveIntensity: 0.28,
+    emissiveIntensity: ignitionProgress >= 0.86 ? 0.28 : 0.04,
   };
 
   const diagRotations: Array<[number, number, number]> = [
@@ -923,13 +1150,14 @@ function ApexStar() {
     [-(3 * Math.PI) / 4, 0, 0],
   ];
 
+  const starLightIntensity = 2.4 * THREE.MathUtils.smoothstep(ignitionProgress, 0.84, 1.0);
+
   return (
     <group>
       <mesh geometry={spiralGeo}>
         <meshStandardMaterial color="#d8b25e" metalness={0.92} roughness={0.2} envMapIntensity={2.1} />
       </mesh>
 
-      {/* Fuso / Finial vittoriano */}
       <group position={[0, 2.51, 0]}>
         <mesh position={[0, -0.06, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[0.036, 0.008, 10, 24]} />
@@ -945,14 +1173,14 @@ function ApexStar() {
         </mesh>
       </group>
 
-      {/* Stella di Betlemme 3D Multi-Sfaccettata */}
       <group ref={starGroupRef} position={[0, 2.8, 0]}>
         <mesh>
           <octahedronGeometry args={[0.068, 0]} />
           <meshStandardMaterial
+            ref={coreMatRef}
             color="#fff8e0"
             emissive="#ffe08a"
-            emissiveIntensity={2.5}
+            emissiveIntensity={0.05}
             roughness={0.12}
             metalness={0.4}
             toneMapped={false}
@@ -1012,7 +1240,7 @@ function ApexStar() {
         ))}
       </group>
 
-      <pointLight position={[0, 2.8, 0]} color="#ffd88a" intensity={2.4} distance={5.5} decay={2} />
+      <pointLight position={[0, 2.8, 0]} color="#ffd88a" intensity={starLightIntensity} distance={5.5} decay={2} />
     </group>
   );
 }
@@ -1028,7 +1256,7 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
 
   return cards.map((card, i) => {
     const t = n === 1 ? 0.45 : tierPattern[i % tierPattern.length];
-    const ballY = -1.36 + t * 2.24; // da -1.36 a +0.88
+    const ballY = -1.36 + t * 2.24;
     const hookY = ballY + 0.37;
     const radius = getTreeRadiusAtY(hookY) + 0.2;
     const angle = (i / n) * Math.PI * 2 + 0.32;
@@ -1036,10 +1264,19 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
     const z = Math.sin(angle) * radius;
     const scaleFactor = THREE.MathUtils.lerp(1.06, 0.88, t);
 
+    const worldBallCenter = new THREE.Vector3(
+      x * TREE_SCALE,
+      TREE_OFFSET_Y + (hookY - 0.37 * scaleFactor) * TREE_SCALE,
+      z * TREE_SCALE
+    );
+    const radialDir = new THREE.Vector3(x, 0, z).normalize();
+
     return {
       card,
       hookPosition: [x, hookY, z],
-      ballCenter: new THREE.Vector3(x, ballY, z),
+      ballCenterLocal: new THREE.Vector3(x, ballY, z),
+      worldBallCenter,
+      radialDir,
       scaleFactor,
       azimuth: Math.atan2(x, z),
     };
@@ -1055,11 +1292,7 @@ const SEAL_JEWEL_COLORS: Record<
   bosco: { base: "#179e68", emissive: "#073b25", dot: "bg-[#179e68]" },
 };
 
-function SupportingBranch({
-  hookPosition,
-}: {
-  hookPosition: [number, number, number];
-}) {
+function SupportingBranch({ hookPosition }: { hookPosition: [number, number, number] }) {
   const [hx, hy, hz] = hookPosition;
 
   const { branchTransform, needleMatrices } = useMemo(() => {
@@ -1166,11 +1399,11 @@ function OrnamentNode({
   }, []);
 
   useEffect(() => {
-    document.body.style.cursor = hovered ? "pointer" : "auto";
+    document.body.style.cursor = hovered && !hideHtml ? "pointer" : "auto";
     return () => {
       document.body.style.cursor = "auto";
     };
-  }, [hovered]);
+  }, [hovered, hideHtml]);
 
   useFrame((state) => {
     if (pendulumRef.current) {
@@ -1178,11 +1411,10 @@ function OrnamentNode({
       pendulumRef.current.rotation.z = Math.sin(t * 1.15 + index * 1.7) * 0.038;
       pendulumRef.current.rotation.x = Math.cos(t * 0.9 + index * 1.3) * 0.018;
       const baseS = placement.scaleFactor;
-      const targetScale = hovered ? baseS * 1.1 : baseS;
+      const targetScale = hovered && !hideHtml ? baseS * 1.1 : baseS;
       pendulumRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.12);
     }
 
-    // Occultamento fluido delle etichette sul retro dell'albero (zero re-render React)
     if (labelWrapRef.current) {
       if (hideHtml) {
         labelWrapRef.current.style.opacity = "0";
@@ -1202,8 +1434,8 @@ function OrnamentNode({
 
   const ballMaterialProps = {
     color: isOpened ? "#ffd980" : colors.base,
-    emissive: isOpened ? "#ffc857" : hovered ? "#c99a3b" : colors.emissive,
-    emissiveIntensity: isOpened ? 1.25 : hovered ? 0.65 : 0.18,
+    emissive: isOpened ? "#ffc857" : hovered && !hideHtml ? "#c99a3b" : colors.emissive,
+    emissiveIntensity: isOpened ? 1.25 : hovered && !hideHtml ? 0.65 : 0.18,
     metalness: 0.74,
     roughness: 0.08,
     clearcoat: 1,
@@ -1269,10 +1501,12 @@ function OrnamentNode({
         <mesh
           position={[0, -0.37, 0]}
           onClick={(e) => {
+            if (hideHtml) return;
             e.stopPropagation();
             onSelect(placement.card);
           }}
           onPointerOver={(e) => {
+            if (hideHtml) return;
             e.stopPropagation();
             setHovered(true);
           }}
@@ -1323,61 +1557,244 @@ function OrnamentNode({
 }
 
 // ============================================================================
-// Controllo Camera con OrbitControls + Dolly Focus Morbido
+// Feature #4: Scia Magica 3D di Polvere d'Oro al Tocco (MagicStardustTrail)
 // ============================================================================
+const TRAIL_VERTEX = /* glsl */ `
+  uniform float uPixelRatio;
+  attribute float aSize;
+  attribute float aAlpha;
+  varying float vAlpha;
+
+  void main() {
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (120.0 / max(0.5, -mvPos.z));
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const TRAIL_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    float d = length(gl_PointCoord - vec2(0.5));
+    if (d > 0.5) discard;
+    float soft = pow(1.0 - d * 2.0, 2.1);
+    vec3 gold = vec3(2.1, 1.6, 0.72);
+    gl_FragColor = vec4(gold, soft * vAlpha);
+  }
+`;
+
+function MagicStardustTrail({ active }: { active: boolean }) {
+  const count = 150;
+  const { camera, gl } = useThree();
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  const { geo, positions, alphas, sizes, velocities, lives, uniforms } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const alp = new Float32Array(count);
+    const sz = new Float32Array(count);
+    const vel = new Float32Array(count * 3);
+    const lv = new Float32Array(count);
+
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
+    g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+
+    return {
+      geo: g,
+      positions: pos,
+      alphas: alp,
+      sizes: sz,
+      velocities: vel,
+      lives: lv,
+      uniforms: {
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      },
+    };
+  }, []);
+
+  const cursorIdx = useRef(0);
+  const lastMoveTime = useRef(0);
+  const lastWorldPoint = useRef(new THREE.Vector3(0, 0, 2));
+  const raycaster = useMemo(() => new THREE.Raycaster(), []);
+  const ndc = useMemo(() => new THREE.Vector2(), []);
+  const plane = useMemo(() => new THREE.Plane(), []);
+  const planeNormal = useMemo(() => new THREE.Vector3(), []);
+  const planePoint = useMemo(() => new THREE.Vector3(), []);
+  const hitPoint = useMemo(() => new THREE.Vector3(), []);
+
+  useEffect(() => {
+    const domEl = gl.domElement;
+    const onPointerMove = (e: PointerEvent) => {
+      if (!active) return;
+      const rect = domEl.getBoundingClientRect();
+      ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      // Piano perpendicolare alla camera posto ~1.9 unità davanti al centro dell'albero
+      camera.getWorldDirection(planeNormal);
+      planePoint.copy(camera.position).addScaledVector(planeNormal, 7.8);
+      plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
+
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(plane, hitPoint)) {
+        lastWorldPoint.current.copy(hitPoint);
+        lastMoveTime.current = performance.now();
+
+        for (let k = 0; k < 3; k++) {
+          const i = cursorIdx.current % count;
+          cursorIdx.current++;
+          positions[i * 3] = hitPoint.x + (Math.random() - 0.5) * 0.09;
+          positions[i * 3 + 1] = hitPoint.y + (Math.random() - 0.5) * 0.09;
+          positions[i * 3 + 2] = hitPoint.z + (Math.random() - 0.5) * 0.09;
+
+          velocities[i * 3] = (Math.random() - 0.5) * 0.25;
+          velocities[i * 3 + 1] = 0.06 + Math.random() * 0.14;
+          velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.25;
+
+          lives[i] = 1.0;
+          alphas[i] = 0.95;
+          sizes[i] = 0.85 + Math.random() * 0.8;
+        }
+      }
+    };
+
+    domEl.addEventListener("pointermove", onPointerMove, { passive: true });
+    return () => domEl.removeEventListener("pointermove", onPointerMove);
+  }, [active, camera, gl, hitPoint, lives, ndc, plane, planeNormal, planePoint, positions, raycaster, sizes, velocities, alphas]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
+
+    for (let i = 0; i < count; i++) {
+      if (lives[i] <= 0) {
+        alphas[i] = 0;
+        continue;
+      }
+      lives[i] -= dt * 0.78;
+      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 3 + i) * 0.002;
+      positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
+      positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
+      velocities[i * 3 + 1] -= dt * 0.26; // leggera gravità
+      alphas[i] = Math.max(0, lives[i] * 0.9);
+    }
+
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+
+    if (lightRef.current) {
+      const recentlyMoved = active && performance.now() - lastMoveTime.current < 260;
+      lightRef.current.position.lerp(lastWorldPoint.current, 0.25);
+      lightRef.current.intensity = THREE.MathUtils.lerp(
+        lightRef.current.intensity,
+        recentlyMoved ? 1.35 : 0,
+        0.14
+      );
+    }
+  });
+
+  return (
+    <group>
+      <pointLight ref={lightRef} color="#ffd982" distance={2.3} decay={2} intensity={0} />
+      <points geometry={geo} frustumCulled={false}>
+        <shaderMaterial
+          vertexShader={TRAIL_VERTEX}
+          fragmentShader={TRAIL_FRAGMENT}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+    </group>
+  );
+}
+
+// ============================================================================
+// Controllo Camera: Prelude Orbit, Dolly-In, Macro Flight 85mm & Return
+// ============================================================================
+const DEFAULT_TARGET = new THREE.Vector3(0, -0.18, 0);
+
 function CameraRig({
+  ignitionPhase,
   isModalOpen,
-  targetAzimuth,
-  focusedCardId,
+  macroPlacement,
 }: {
+  ignitionPhase: IgnitionPhase;
   isModalOpen: boolean;
-  targetAzimuth: number | null;
-  focusedCardId: string | null;
+  macroPlacement: OrnamentPlacement | null;
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const { camera } = useThree();
-  const desiredAzimuthRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    desiredAzimuthRef.current = targetAzimuth;
-  }, [targetAzimuth]);
+  const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
+  const desiredTarget = useMemo(() => new THREE.Vector3(), []);
+  const tangent = useMemo(() => new THREE.Vector3(), []);
+  const wasMacro = useRef(false);
 
   useFrame(() => {
-    if (!controlsRef.current) return;
+    const controls = controlsRef.current;
+    if (!controls) return;
 
-    const currentRadius = Math.hypot(camera.position.x, camera.position.z);
-    const targetRadius = focusedCardId ? 8.85 : 9.7;
-    const nextRadius = THREE.MathUtils.lerp(currentRadius, targetRadius, 0.06);
+    if (macroPlacement) {
+      wasMacro.current = true;
+      const ball = macroPlacement.worldBallCenter;
+      const rad = macroPlacement.radialDir;
+      tangent.set(-rad.z, 0, rad.x);
 
-    if (desiredAzimuthRef.current !== null) {
-      const currentAzimuth = controlsRef.current.getAzimuthalAngle();
-      let diff = desiredAzimuthRef.current - currentAzimuth;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
+      desiredTarget.copy(ball).add(new THREE.Vector3(0, 0.03, 0));
+      desiredCamPos
+        .copy(ball)
+        .addScaledVector(rad, 1.68)
+        .addScaledVector(tangent, 0.22)
+        .add(new THREE.Vector3(0, 0.12, 0));
 
-      if (Math.abs(diff) < 0.02) {
-        desiredAzimuthRef.current = null;
-      } else {
-        const nextAngle = currentAzimuth + diff * 0.08;
-        camera.position.x = Math.sin(nextAngle) * nextRadius;
-        camera.position.z = Math.cos(nextAngle) * nextRadius;
-        controlsRef.current.update();
-        return;
-      }
+      controls.target.lerp(desiredTarget, 0.085);
+      camera.position.lerp(desiredCamPos, 0.085);
+      controls.update();
+      return;
     }
 
-    if (Math.abs(currentRadius - targetRadius) > 0.01 && currentRadius > 0.01) {
-      const scale = nextRadius / currentRadius;
+    // Ritorno fluido dalla vista macro
+    if (wasMacro.current) {
+      controls.target.lerp(DEFAULT_TARGET, 0.085);
+      const currentHoriz = Math.hypot(camera.position.x, camera.position.z) || 1;
+      const angle = Math.atan2(camera.position.x, camera.position.z);
+      desiredCamPos.set(Math.sin(angle) * 9.7, 0.28, Math.cos(angle) * 9.7);
+      camera.position.lerp(desiredCamPos, 0.08);
+      controls.update();
+
+      if (Math.abs(currentHoriz - 9.7) < 0.08 && controls.target.distanceTo(DEFAULT_TARGET) < 0.04) {
+        wasMacro.current = false;
+      }
+      return;
+    }
+
+    // Distanza in base alla fase d'accensione
+    const targetR = ignitionPhase === "prelude" ? 10.8 : 9.7;
+    const targetY = ignitionPhase === "prelude" ? -0.1 : 0.28;
+    const curR = Math.hypot(camera.position.x, camera.position.z);
+    if (Math.abs(curR - targetR) > 0.02 || Math.abs(camera.position.y - targetY) > 0.02) {
+      const nextR = THREE.MathUtils.lerp(curR, targetR, 0.05);
+      const scale = nextR / Math.max(0.01, curR);
       camera.position.x *= scale;
       camera.position.z *= scale;
-      controlsRef.current.update();
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 0.05);
+      controls.update();
     }
   });
+
+  const isMacro = Boolean(macroPlacement);
 
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
+      enabled={!isMacro && !isModalOpen}
       target={[0, -0.18, 0]}
       enablePan={false}
       enableZoom={false}
@@ -1385,12 +1802,43 @@ function CameraRig({
       dampingFactor={0.05}
       minPolarAngle={Math.PI * 0.34}
       maxPolarAngle={Math.PI * 0.54}
-      autoRotate={!isModalOpen}
-      autoRotateSpeed={0.45}
-      onStart={() => {
-        desiredAzimuthRef.current = null;
-      }}
+      autoRotate={!isMacro && !isModalOpen}
+      autoRotateSpeed={ignitionPhase === "prelude" ? 0.28 : 0.45}
     />
+  );
+}
+
+// ============================================================================
+// Post-Processing con Vero Bokeh Ottico (DepthOfField) in Macro
+// ============================================================================
+function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | null }) {
+  const dofRef = useRef<DepthOfFieldEffect>(null);
+
+  useFrame(() => {
+    const dof = dofRef.current;
+    if (!dof) return;
+
+    const targetBokeh = macroPlacement ? 5.2 : 0;
+    dof.bokehScale = THREE.MathUtils.lerp(dof.bokehScale, targetBokeh, 0.1);
+
+    if (macroPlacement && dof.target) {
+      dof.target.lerp(macroPlacement.worldBallCenter, 0.15);
+    }
+  });
+
+  return (
+    <EffectComposer multisampling={0}>
+      <DepthOfField
+        ref={dofRef}
+        target={[0, -0.3, 0]}
+        worldFocusRange={0.9}
+        focalLength={0.055}
+        bokehScale={0}
+        resolutionScale={0.75}
+      />
+      <Bloom mipmapBlur luminanceThreshold={0.92} intensity={1.05} radius={0.64} />
+      <Vignette eskil={false} offset={0.18} darkness={0.74} />
+    </EffectComposer>
   );
 }
 
@@ -1402,6 +1850,10 @@ export function ChristmasTreeScene({
   openedIds,
   isModalOpen,
   focusedCardId,
+  macroCardId,
+  ignitionPhase,
+  holdProgress,
+  ignitionProgress,
   onSelectCard,
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
@@ -1413,18 +1865,29 @@ export function ChristmasTreeScene({
   );
   const openedRatio = cards.length > 0 ? openedCount / cards.length : 0;
 
-  const targetAzimuth = useMemo(() => {
-    if (!focusedCardId) return null;
-    const match = placements.find((p) => p.card.id === focusedCardId);
-    return match ? match.azimuth : null;
-  }, [focusedCardId, placements]);
+  const macroPlacement = useMemo(() => {
+    const id = macroCardId || (isModalOpen ? focusedCardId : null);
+    if (!id) return null;
+    return placements.find((p) => p.card.id === id) || null;
+  }, [macroCardId, isModalOpen, focusedCardId, placements]);
+
+  // Calcola l'altezza Y raggiunta dall'onda d'accensione
+  const ignitionY =
+    ignitionPhase === "lit"
+      ? 3.2
+      : ignitionPhase === "igniting"
+        ? THREE.MathUtils.lerp(-2.1, 3.2, ignitionProgress)
+        : THREE.MathUtils.lerp(-2.3, -1.55, holdProgress);
+
+  const effectiveIgnitionProgress =
+    ignitionPhase === "lit" ? 1 : ignitionPhase === "igniting" ? ignitionProgress : 0;
 
   return (
     <div className="absolute inset-0 w-full h-full">
       <WebGLErrorBoundary>
         <Canvas
           dpr={[1, 2]}
-          camera={{ position: [0, 0.28, 9.7], fov: 42 }}
+          camera={{ position: [0, -0.1, 10.8], fov: 42 }}
           gl={{
             antialias: true,
             powerPreference: "high-performance",
@@ -1435,7 +1898,11 @@ export function ChristmasTreeScene({
           <color attach="background" args={["#040c09"]} />
           <fog attach="fog" args={["#040c09", 10.5, 22]} />
 
-          <Environment resolution={256} frames={1} environmentIntensity={1.15}>
+          <Environment
+            resolution={256}
+            frames={1}
+            environmentIntensity={THREE.MathUtils.lerp(0.35, 1.15, effectiveIgnitionProgress)}
+          >
             <color attach="background" args={["#06130e"]} />
             <Lightformer
               form="rect"
@@ -1471,21 +1938,19 @@ export function ChristmasTreeScene({
             />
           </Environment>
 
-          <hemisphereLight args={["#cfe3d6", "#1a2a1e", 0.58]} />
-          <ambientLight intensity={0.34} color="#dce8e0" />
-          <directionalLight position={[4.5, 6, 5]} intensity={1.0} color="#fff2db" />
+          <SceneLighting ignitionProgress={effectiveIgnitionProgress} holdProgress={holdProgress} />
 
-          <pointLight position={[2.2, 0.8, 2.2]} intensity={3.0} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[-2.2, 0.2, 2.0]} intensity={2.6} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[0, -1.2, -2.4]} intensity={2.4} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[0, -1.6, 2.3]} intensity={2.2} color="#ffd894" distance={6.0} decay={2} />
-
-          <group position={[0, -0.58, 0]} scale={0.93}>
-            <TreeTrunkAndGifts />
+          <group position={[0, TREE_OFFSET_Y, 0]} scale={TREE_SCALE}>
+            <TreeTrunkAndGifts ignitionProgress={effectiveIgnitionProgress} holdProgress={holdProgress} />
             <RealisticFirFoliage />
-            <WarmFairyLightsAndGarland openedRatio={openedRatio} />
+            <WarmFairyLightsAndGarland openedRatio={openedRatio} ignitionY={ignitionY} />
+            <IgnitionSpiralWave
+              ignitionPhase={ignitionPhase}
+              holdProgress={holdProgress}
+              ignitionProgress={ignitionProgress}
+            />
             <LayeredSecondaryBaubles placements={placements} />
-            <ApexStar />
+            <ApexStar ignitionProgress={effectiveIgnitionProgress} />
 
             {placements.map((placement, idx) => (
               <OrnamentNode
@@ -1493,26 +1958,32 @@ export function ChristmasTreeScene({
                 placement={placement}
                 index={idx}
                 isOpened={openedIds.has(placement.card.id)}
-                hideHtml={isModalOpen}
+                hideHtml={ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId)}
                 textures={baubleTextures}
                 onSelect={onSelectCard}
               />
             ))}
           </group>
 
-          <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
-          <Sparkles count={50} scale={[5.5, 5.5, 5.5]} size={2.1} speed={0.3} opacity={0.6} color="#f2cf7e" />
+          <MagicStardustTrail active={ignitionPhase === "lit" && !isModalOpen && !macroCardId} />
 
-          <CameraRig
-            isModalOpen={isModalOpen}
-            targetAzimuth={targetAzimuth}
-            focusedCardId={isModalOpen ? focusedCardId : null}
+          <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
+          <Sparkles
+            count={50}
+            scale={[5.5, 5.5, 5.5]}
+            size={2.1}
+            speed={0.3}
+            opacity={0.6 * effectiveIgnitionProgress}
+            color="#f2cf7e"
           />
 
-          <EffectComposer multisampling={0}>
-            <Bloom mipmapBlur luminanceThreshold={0.92} intensity={1.05} radius={0.64} />
-            <Vignette eskil={false} offset={0.18} darkness={0.74} />
-          </EffectComposer>
+          <CameraRig
+            ignitionPhase={ignitionPhase}
+            isModalOpen={isModalOpen}
+            macroPlacement={macroPlacement}
+          />
+
+          <PostEffects macroPlacement={macroPlacement} />
         </Canvas>
       </WebGLErrorBoundary>
     </div>
