@@ -106,7 +106,7 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rame",
       saluto: "Cara Zia Rossana,",
       messaggio:
-        "Ti faccio tanti auguri di Buon Natale, zia! È sempre bello ritrovarsi tutti insieme in questi giorni, soprattutto quando tornano a casa anche Gaia e Niccolò.\n\nTi auguro delle feste piacevoli e un 2027 pieno di belle soddisfazioni, viaggi e bei momenti.",
+        "Buon Natale zia! Avere di nuovo tutta la famiglia riunita per le feste, con Gaia e Niccolò finalmente a casa, è sempre un gran bel momento.\n\nTi auguro giornate serene, bei viaggi e un 2027 all'insegna delle cose belle che ti piacciono.",
       ps: "Niente pacchetti fisici quest'anno: tanto con lo shopping sei già avanti di almeno due stagioni, quindi ho preferito un pensiero digitale che non occupa spazio!",
     },
     {
