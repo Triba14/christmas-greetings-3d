@@ -273,7 +273,7 @@ export function InvitationModal({
 
   const handleEnvelopePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (openedTriggered.current || activePointerId.current !== null) return;
-    soundEngine.ensureContext();
+    soundEngine.unlockFromUserGesture();
     activePointerId.current = e.pointerId;
     startY.current = e.clientY;
     holdStart.current = performance.now();
@@ -783,7 +783,7 @@ export function InvitationModal({
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                soundEngine.ensureContext();
+                soundEngine.unlockFromUserGesture();
                 triggerOpen();
               }
             }}

@@ -200,12 +200,15 @@ export async function exportCardPng(
   // Eventuale P.S.
   if (card.ps && card.ps.trim()) {
     ctx.fillStyle = "#7A6B5D";
-    ctx.font = 'italic 400 28px "Cormorant Garamond", Georgia, serif';
-    const psLines = wrapCanvasText(ctx, `P.S. ${card.ps}`, W - 280);
-    let psY = 1365;
-    psLines.slice(0, 3).forEach((l) => {
+    ctx.font = 'italic 400 26px "Cormorant Garamond", Georgia, serif';
+    const psLines = wrapCanvasText(ctx, `P.S. ${card.ps}`, W - 260);
+    const maxPsLines = Math.min(psLines.length, 5);
+    const lineStep = 36;
+    const psStart = Math.max(sigY + 92, 1468 - (maxPsLines - 1) * lineStep);
+    let psY = Math.min(psStart, 1475 - (maxPsLines - 1) * lineStep);
+    psLines.slice(0, maxPsLines).forEach((l) => {
       ctx.fillText(l, W / 2, psY);
-      psY += 40;
+      psY += lineStep;
     });
   }
 

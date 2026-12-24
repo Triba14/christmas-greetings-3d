@@ -270,7 +270,7 @@ export function App() {
   }, [activateCarillonIfEnabled, holdMV]);
 
   const handleSkipIntro = useCallback(() => {
-    soundEngine.ensureContext();
+    soundEngine.unlockFromUserGesture();
     if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
     holdDecayAnimRef.current?.stop();
     holdDecayAnimRef.current = null;
@@ -480,7 +480,7 @@ export function App() {
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                     e.preventDefault();
-                    soundEngine.ensureContext();
+                    soundEngine.unlockFromUserGesture();
                     startIgnitionSequence();
                   }
                 }}
