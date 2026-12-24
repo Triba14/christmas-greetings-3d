@@ -139,8 +139,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rosa",
       saluto: "Cara Gaia,",
       messaggio:
-        "Buon Natale Gaia! È sempre bello rivedersi tutti insieme per le feste.\n\nTi auguro di goderti questi giorni e soprattutto di trovare sempre il tuo posto nel mondo e stare bene davvero.",
-      ps: "Niente pacchetti fisici quest'anno: tanto le cose materiali passano, meglio un pensiero leggero che ti porti dietro ovunque senza occupare spazio!",
+        "Buon Natale Gaia! Niente frasi fatte: ti auguro un 2027 pieno di belle serate, cassa dritta e gattini ovunque.\n\nGoditi questi giorni come ti pare e spero che l'anno nuovo ti porti esattamente quello che cerchi.",
+      ps: "Niente pacchetti fisici quest'anno: tanto si sa che a Natale alla fine l'unica cosa che piace davvero ai gatti è la scatola vuota!",
     },
   ],
 };
