@@ -361,8 +361,545 @@ function SceneLighting({
 }
 
 // ============================================================================
-// 1. Tronco, Tappeto & 10 Regali Boutique (5 Geometrie Diverse)
+// 1. Tronco, Tappeto Imperiale in Velluto Ricamato & 17 Regali Boutique 360°
 // ============================================================================
+const SKIRT_BASE_RADIUS = 2.28;
+
+function getSkirtOuterRadius(theta: number, baseRadius = SKIRT_BASE_RADIUS): number {
+  return baseRadius * (1 + 0.014 * Math.cos(theta * 24));
+}
+
+function getSkirtSurfaceY(u: number, theta: number): number {
+  const cushion =
+    0.015 *
+    Math.sin(Math.min(1, u / 0.96) * Math.PI * 0.5) *
+    (1 - THREE.MathUtils.smoothstep(u, 0.92, 1.0));
+  const folds =
+    (Math.sin(theta * 14 + Math.sin(theta * 3) * 0.35) * 0.012 +
+      Math.sin(theta * 28 + 0.7) * 0.004) *
+    THREE.MathUtils.smoothstep(u, 0.16, 0.75) *
+    (1 - THREE.MathUtils.smoothstep(u, 0.9, 1.0));
+  return 0.003 + cushion + folds;
+}
+
+function getSkirtSurfaceYAtXZ(x: number, z: number): number {
+  const theta = Math.atan2(z, x);
+  const u = Math.min(1, Math.hypot(x, z) / getSkirtOuterRadius(theta));
+  return getSkirtSurfaceY(u, theta);
+}
+
+function buildDrapedTreeSkirtGeometry(radialSegs = 44, angularSegs = 144): THREE.BufferGeometry {
+  const cols = angularSegs + 1;
+  const vertCount = (radialSegs + 1) * cols;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  for (let i = 0; i <= radialSegs; i++) {
+    const u = i / radialSegs;
+    for (let j = 0; j <= angularSegs; j++) {
+      const theta = (j / angularSegs) * Math.PI * 2;
+      const r = u * getSkirtOuterRadius(theta);
+      const y = getSkirtSurfaceY(u, theta);
+      const idx = i * cols + j;
+
+      positions[idx * 3] = Math.cos(theta) * r;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = Math.sin(theta) * r;
+
+      uvs[idx * 2] = 0.5 + 0.485 * u * Math.cos(theta);
+      uvs[idx * 2 + 1] = 0.5 - 0.485 * u * Math.sin(theta);
+    }
+  }
+
+  const indices: number[] = [];
+  for (let i = 0; i < radialSegs; i++) {
+    for (let j = 0; j < angularSegs; j++) {
+      const a = i * cols + j;
+      const b = a + 1;
+      const c = (i + 1) * cols + j;
+      const d = c + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createLuxuryTreeSkirtTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  shadowMap: THREE.CanvasTexture;
+  plinthMap: THREE.CanvasTexture;
+} {
+  const size = 1024;
+  const cx = size / 2;
+  const cy = size / 2;
+  const R = size * 0.485;
+
+  const mapCanvas = document.createElement("canvas");
+  mapCanvas.width = size;
+  mapCanvas.height = size;
+  const ctx = mapCanvas.getContext("2d")!;
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext("2d")!;
+
+  // Base velluto cremisi reale
+  const bgGrad = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.02);
+  bgGrad.addColorStop(0, "#691222");
+  bgGrad.addColorStop(0.55, "#4a0b17");
+  bgGrad.addColorStop(0.88, "#32060f");
+  bgGrad.addColorStop(1, "#22040a");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = "#585858";
+  bCtx.fillRect(0, 0, size, size);
+
+  // Micro-trama deterministica del velluto
+  let seed = 135792468;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 18000; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const light = rand() > 0.5;
+    ctx.fillStyle = light ? "rgba(255, 220, 210, 0.032)" : "rgba(0, 0, 0, 0.06)";
+    ctx.fillRect(x, y, 1.5, 1.5);
+    bCtx.fillStyle = light ? "#686868" : "#484848";
+    bCtx.fillRect(x, y, 1.5, 1.5);
+  }
+
+  // Anello damasco jacquard tono su tono (u = 0.40..0.54)
+  for (let k = 0; k < 16; k++) {
+    const angle = (k / 16) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = "rgba(128, 28, 44, 0.26)";
+    ctx.beginPath();
+    ctx.moveTo(R * 0.39, 0);
+    ctx.quadraticCurveTo(R * 0.47, -22, R * 0.54, 0);
+    ctx.quadraticCurveTo(R * 0.47, 22, R * 0.39, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Doppia filigrana oro antico + 24 rombi (u = 0.56 & 0.585)
+  [0.56, 0.585].forEach((u) => {
+    ctx.strokeStyle = "rgba(226, 189, 110, 0.52)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  for (let k = 0; k < 24; k++) {
+    const angle = (k / 24) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx + Math.cos(angle) * R * 0.5725, cy + Math.sin(angle) * R * 0.5725);
+    ctx.rotate(angle);
+    ctx.fillStyle = "rgba(235, 200, 122, 0.65)";
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-5, 0);
+    ctx.lineTo(0, -3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Medaglione stella interno attorno al collare (u = 0.14..0.25)
+  [0.16, 0.23].forEach((u) => {
+    ctx.strokeStyle = "#e7c578";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+
+    bCtx.strokeStyle = "#d0d0d0";
+    bCtx.lineWidth = 2.8;
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    bCtx.stroke();
+  });
+  for (let k = 0; k < 16; k++) {
+    const angle = (k / 16) * Math.PI * 2;
+    ctx.strokeStyle = "rgba(231, 197, 120, 0.78)";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * R * 0.16, cy + Math.sin(angle) * R * 0.16);
+    ctx.lineTo(cx + Math.cos(angle) * R * 0.23, cy + Math.sin(angle) * R * 0.23);
+    ctx.stroke();
+  }
+
+  // Grande Bordo Barocco in Oro Zecchino (u = 0.77..0.97)
+  const pipingRings = [
+    { u: 0.775, w: 3.0, col: "#f2d690" },
+    { u: 0.795, w: 1.8, col: "#c2933c" },
+    { u: 0.948, w: 1.8, col: "#c2933c" },
+    { u: 0.968, w: 3.2, col: "#f2d690" },
+  ];
+  pipingRings.forEach(({ u, w, col }) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+
+    bCtx.strokeStyle = "#e8e8e8";
+    bCtx.lineWidth = w + 0.8;
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    bCtx.stroke();
+  });
+
+  // 144 perline dorate lungo u = 0.958
+  for (let p = 0; p < 144; p++) {
+    const a = (p / 144) * Math.PI * 2;
+    const px = cx + Math.cos(a) * R * 0.958;
+    const py = cy + Math.sin(a) * R * 0.958;
+    ctx.fillStyle = "#f7df9d";
+    ctx.beginPath();
+    ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    bCtx.fillStyle = "#f0f0f0";
+    bCtx.beginPath();
+    bCtx.arc(px, py, 2.4, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  // 24 Motivi Barocchi Acanto / Fleur-de-Lis allineati alle 24 smerlature
+  for (let k = 0; k < 24; k++) {
+    const theta = (k / 24) * Math.PI * 2;
+
+    const drawScroll = (targetCtx: CanvasRenderingContext2D, stroke: string, width: number, fill: string) => {
+      targetCtx.save();
+      targetCtx.translate(cx, cy);
+      targetCtx.rotate(theta);
+      targetCtx.strokeStyle = stroke;
+      targetCtx.fillStyle = fill;
+      targetCtx.lineWidth = width;
+      targetCtx.lineCap = "round";
+
+      // Volute a S simmetriche
+      [-1, 1].forEach((side) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(R * 0.805, 0);
+        targetCtx.bezierCurveTo(R * 0.83, side * 26, R * 0.91, side * 12, R * 0.92, side * 42);
+        targetCtx.stroke();
+
+        // Foglia d'alloro laterale
+        targetCtx.beginPath();
+        targetCtx.ellipse(R * 0.855, side * 22, 9, 4, side * 0.55, 0, Math.PI * 2);
+        targetCtx.fill();
+      });
+
+      // Palmetta / Giglio centrale a 3 petali
+      targetCtx.beginPath();
+      targetCtx.moveTo(R * 0.835, 0);
+      targetCtx.quadraticCurveTo(R * 0.885, -11, R * 0.93, 0);
+      targetCtx.quadraticCurveTo(R * 0.885, 11, R * 0.835, 0);
+      targetCtx.fill();
+
+      targetCtx.restore();
+    };
+
+    drawScroll(ctx, "#7a5318", 5.2, "#a87a2a");
+    drawScroll(ctx, "#efd28a", 3.0, "#f5dc99");
+    drawScroll(bCtx, "#f4f4f4", 3.6, "#f4f4f4");
+
+    // Bacca gioiello rubino/smeraldo alla giunzione tra due volute
+    const midTheta = ((k + 0.5) / 24) * Math.PI * 2;
+    const jx = cx + Math.cos(midTheta) * R * 0.875;
+    const jy = cy + Math.sin(midTheta) * R * 0.875;
+    ctx.fillStyle = k % 2 === 0 ? "#b51f32" : "#1b6e49";
+    ctx.beginPath();
+    ctx.arc(jx, jy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#f2d690";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    bCtx.fillStyle = "#ffffff";
+    bCtx.beginPath();
+    bCtx.arc(jx, jy, 4.2, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = 8;
+
+  // Ombra morbida di contatto sotto i pacchi
+  const shadowCanvas = document.createElement("canvas");
+  shadowCanvas.width = 128;
+  shadowCanvas.height = 128;
+  const sCtx = shadowCanvas.getContext("2d")!;
+  const sGrad = sCtx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  sGrad.addColorStop(0, "rgba(8, 3, 5, 0.65)");
+  sGrad.addColorStop(0.55, "rgba(8, 3, 5, 0.34)");
+  sGrad.addColorStop(1, "rgba(8, 3, 5, 0)");
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 128, 128);
+  const shadowMap = new THREE.CanvasTexture(shadowCanvas);
+  shadowMap.colorSpace = THREE.SRGBColorSpace;
+
+  // Plinto sfumato a pavimento senza bordi netti
+  const plinthCanvas = document.createElement("canvas");
+  plinthCanvas.width = 256;
+  plinthCanvas.height = 256;
+  const pCtx = plinthCanvas.getContext("2d")!;
+  const pGrad = pCtx.createRadialGradient(128, 128, 10, 128, 128, 126);
+  pGrad.addColorStop(0, "rgba(10, 22, 16, 0.94)");
+  pGrad.addColorStop(0.84, "rgba(8, 18, 13, 0.86)");
+  pGrad.addColorStop(1, "rgba(5, 11, 8, 0)");
+  pCtx.fillStyle = pGrad;
+  pCtx.fillRect(0, 0, 256, 256);
+  const plinthMap = new THREE.CanvasTexture(plinthCanvas);
+  plinthMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, bumpMap, shadowMap, plinthMap };
+}
+
+function LuxuryTreeSkirt({
+  textures,
+}: {
+  textures: ReturnType<typeof createLuxuryTreeSkirtTextures>;
+}) {
+  const tasselsRef = useRef<THREE.InstancedMesh>(null);
+
+  const { drapedGeo, cordGeo, tasselMatrices } = useMemo(() => {
+    const skirt = buildDrapedTreeSkirtGeometry(44, 144);
+
+    const cordPts: THREE.Vector3[] = [];
+    const cordSteps = 192;
+    for (let i = 0; i < cordSteps; i++) {
+      const t = (i / cordSteps) * Math.PI * 2;
+      const r = getSkirtOuterRadius(t);
+      const y = getSkirtSurfaceY(1, t) + 0.006;
+      cordPts.push(new THREE.Vector3(Math.cos(t) * r, y, Math.sin(t) * r));
+    }
+    const cord = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cordPts, true), 192, 0.012, 8, true);
+
+    const tMats: THREE.Matrix4[] = [];
+    const tasselCount = 48;
+    const up = new THREE.Vector3(0, 1, 0);
+    const radialDir = new THREE.Vector3();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3(1, 1, 1);
+    const m = new THREE.Matrix4();
+
+    for (let k = 0; k < tasselCount; k++) {
+      const theta = (k / tasselCount) * Math.PI * 2;
+      const r = getSkirtOuterRadius(theta) + 0.048;
+      const y = getSkirtSurfaceY(1, theta) + 0.007;
+      pos.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      // Punta del cono verso il cordone interno, frangia svasata verso l'esterno
+      radialDir.set(-Math.cos(theta), 0.04, -Math.sin(theta)).normalize();
+      quat.setFromUnitVectors(up, radialDir);
+      m.compose(pos, quat, scale);
+      tMats.push(m.clone());
+    }
+
+    return { drapedGeo: skirt, cordGeo: cord, tasselMatrices: tMats };
+  }, []);
+
+  useLayoutEffect(() => {
+    const mesh = tasselsRef.current;
+    if (!mesh) return;
+    for (let i = 0; i < tasselMatrices.length; i++) {
+      mesh.setMatrixAt(i, tasselMatrices[i]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [tasselMatrices]);
+
+  return (
+    <group>
+      {/* Ombra morbida sotto-tappeto sul pavimento */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.002, 0]}>
+        <circleGeometry args={[2.56, 96]} />
+        <meshBasicMaterial map={textures.plinthMap} transparent depthWrite={false} />
+      </mesh>
+
+      {/* Tappeto drappeggiato in velluto cremisi ricamato */}
+      <mesh geometry={drapedGeo}>
+        <meshPhysicalMaterial
+          map={textures.map}
+          bumpMap={textures.bumpMap}
+          bumpScale={0.024}
+          roughness={0.88}
+          metalness={0.04}
+          sheen={0.55}
+          sheenRoughness={0.62}
+          sheenColor="#9e2a3b"
+          envMapIntensity={0.42}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Cordone intrecciato in oro zecchino lungo il bordo smerlato */}
+      <mesh geometry={cordGeo}>
+        <meshStandardMaterial color="#e5c06b" metalness={0.88} roughness={0.24} envMapIntensity={1.8} />
+      </mesh>
+
+      {/* 48 nappe dorate in passamaneria 3D */}
+      <instancedMesh ref={tasselsRef} args={[undefined, undefined, tasselMatrices.length]}>
+        <coneGeometry args={[0.015, 0.095, 10]} />
+        <meshStandardMaterial color="#dfb962" metalness={0.84} roughness={0.3} envMapIntensity={1.6} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+function TreeBaseCollar() {
+  return (
+    <group position={[0, 0.01, 0]}>
+      <mesh position={[0, 0.072, 0]}>
+        <cylinderGeometry args={[0.24, 0.34, 0.135, 32]} />
+        <meshStandardMaterial color="#5c401c" metalness={0.86} roughness={0.28} envMapIntensity={1.7} />
+      </mesh>
+      <mesh position={[0, 0.135, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.242, 0.013, 10, 36]} />
+        <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.0} />
+      </mesh>
+      <mesh position={[0, 0.012, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.338, 0.015, 10, 36]} />
+        <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.0} />
+      </mesh>
+    </group>
+  );
+}
+
+function GiftContactShadow({
+  x,
+  z,
+  radiusX,
+  radiusZ,
+  rotationY = 0,
+  map,
+}: {
+  x: number;
+  z: number;
+  radiusX: number;
+  radiusZ: number;
+  rotationY?: number;
+  map: THREE.CanvasTexture;
+}) {
+  const y = getSkirtSurfaceYAtXZ(x, z) + 0.0025;
+  return (
+    <mesh position={[x, y, z]} rotation={[-Math.PI / 2, 0, rotationY]}>
+      <planeGeometry args={[radiusX * 2.5, radiusZ * 2.5]} />
+      <meshBasicMaterial
+        map={map}
+        transparent
+        depthWrite={false}
+        opacity={0.58}
+        polygonOffset
+        polygonOffsetFactor={-1}
+      />
+    </mesh>
+  );
+}
+
+function BoutiqueEnvelopeBox({
+  position,
+  rotationY,
+  size,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  size: [number, number, number];
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  const [w, h, d] = size;
+  const lidH = Math.min(0.036, h * 0.34);
+  const ribbonX = -w * 0.14;
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, (h - lidH * 0.35) / 2, 0]}>
+        <boxGeometry args={[w, h - lidH * 0.35, d]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.1} envMapIntensity={0.8} />
+      </mesh>
+      <mesh position={[0, h - lidH / 2, 0]}>
+        <boxGeometry args={[w + 0.018, lidH, d + 0.018]} />
+        <meshStandardMaterial color={boxColor} roughness={0.38} metalness={0.14} envMapIntensity={0.9} />
+      </mesh>
+      {/* Fascia nastro asimmetrica */}
+      <mesh position={[ribbonX, h / 2, 0]}>
+        <boxGeometry args={[w * 0.15, h + 0.008, d + 0.026]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.85} envMapIntensity={1.6} />
+      </mesh>
+      <group position={[ribbonX, h + 0.004, 0]}>
+        <RosetteBow y={0} scale={0.76} ribbonColor={ribbonColor} />
+      </group>
+      {/* Sigillo dorato in rilievo */}
+      <mesh position={[w * 0.18, h + 0.004, d * 0.14]}>
+        <cylinderGeometry args={[0.022, 0.022, 0.008, 16]} />
+        <meshStandardMaterial color="#e6c373" roughness={0.22} metalness={0.9} envMapIntensity={1.9} />
+      </mesh>
+    </group>
+  );
+}
+
+function CylindricalBolsterGift({
+  position,
+  rotationY,
+  radius,
+  length,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  radius: number;
+  length: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1] + radius, position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[radius, radius, length, 24]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.12} envMapIntensity={0.85} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[0, 0, side * length * 0.34]}>
+            <torusGeometry args={[radius + 0.003, 0.009, 8, 24]} />
+            <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.65} />
+          </mesh>
+          <mesh
+            position={[0, 0, side * (length / 2 + 0.025)]}
+            rotation={[side * (Math.PI / 2), 0, 0]}
+          >
+            <coneGeometry args={[radius * 1.12, 0.065, 16]} />
+            <meshStandardMaterial color={boxColor} roughness={0.4} metalness={0.16} envMapIntensity={0.9} />
+          </mesh>
+        </group>
+      ))}
+      <RosetteBow y={radius + 0.004} scale={0.72} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
 function RosetteBow({
   y,
   scale = 1,
@@ -573,16 +1110,22 @@ function TreeTrunkAndGifts({
 }: {
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
-  const lightLeftRef = useRef<THREE.PointLight>(null);
-  const lightRightRef = useRef<THREE.PointLight>(null);
+  const lightFrontRef = useRef<THREE.PointLight>(null);
+  const lightBackLeftRef = useRef<THREE.PointLight>(null);
+  const lightBackRightRef = useRef<THREE.PointLight>(null);
+
+  const skirtTextures = useMemo(() => createLuxuryTreeSkirtTextures(), []);
 
   useFrame(() => {
     const st = ignitionStateRef.current;
     const eff = getEffectiveSpiral(st);
     const val = 1.65 * Math.max(st.hold * 0.45, THREE.MathUtils.smoothstep(eff, 0, 0.35));
-    if (lightLeftRef.current) lightLeftRef.current.intensity = val;
-    if (lightRightRef.current) lightRightRef.current.intensity = val * 0.9;
+    if (lightFrontRef.current) lightFrontRef.current.intensity = val;
+    if (lightBackLeftRef.current) lightBackLeftRef.current.intensity = val * 0.92;
+    if (lightBackRightRef.current) lightBackRightRef.current.intensity = val * 0.92;
   });
+
+  const yAt = getSkirtSurfaceYAtXZ;
 
   return (
     <group>
@@ -592,95 +1135,169 @@ function TreeTrunkAndGifts({
       </mesh>
 
       <group position={[0, -2.42, 0]}>
-        {/* Tappeto sotto-albero bordeaux scuro */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
-          <circleGeometry args={[2.06, 64]} />
-          <meshStandardMaterial color="#2a0e13" roughness={0.88} metalness={0.05} envMapIntensity={0.25} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[2.38, 64]} />
-          <meshStandardMaterial color="#081a13" roughness={0.65} metalness={0.2} transparent opacity={0.94} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[2.03, 2.06, 96]} />
-          <meshBasicMaterial color="#d8b467" transparent opacity={0.58} side={THREE.DoubleSide} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[2.35, 2.37, 96]} />
-          <meshBasicMaterial color="#c9a45c" transparent opacity={0.28} side={THREE.DoubleSide} />
-        </mesh>
+        <LuxuryTreeSkirt textures={skirtTextures} />
+        <TreeBaseCollar />
 
-        {/* 10 Regali Boutique Variati (5 geometrie diverse) */}
-        <SteppedGiftBox
-          position={[-0.92, 0, 0.88]}
-          rotationY={0.44}
-          size={[0.42, 0.28, 0.36]}
-          boxColor="#8c1d2b"
-          ribbonColor="#faf0da"
+        {/* === 17 Pacchi Boutique distribuiti a 360° (6 cluster editoriali) === */}
+
+        {/* Cluster Front-Destra */}
+        <GiftContactShadow x={0.46} z={0.96} radiusX={0.14} radiusZ={0.14} rotationY={-0.24} map={skirtTextures.shadowMap} />
+        <TallTowerGiftBox
+          position={[0.46, yAt(0.46, 0.96), 0.96]}
+          rotationY={-0.24}
+          width={0.18}
+          height={0.39}
+          boxColor="#f3e8d4"
+          ribbonColor="#9e2230"
         />
-        <StackedGiftPair
-          position={[0.88, 0, 0.84]}
-          rotationY={-0.36}
-          bottomColor="#182d52"
-          topColor="#382218"
-          ribbonColor="#e6c373"
-        />
+        <GiftContactShadow x={0.14} z={1.25} radiusX={0.21} radiusZ={0.21} map={skirtTextures.shadowMap} />
         <CylinderHatBox
-          position={[0.15, 0, 1.24]}
+          position={[0.14, yAt(0.14, 1.25), 1.25]}
           radius={0.2}
           height={0.23}
           boxColor="#c79d4c"
           ribbonColor="#164f37"
         />
+        <GiftContactShadow x={0.88} z={0.86} radiusX={0.26} radiusZ={0.21} rotationY={-0.36} map={skirtTextures.shadowMap} />
+        <StackedGiftPair
+          position={[0.88, yAt(0.88, 0.86), 0.86]}
+          rotationY={-0.36}
+          bottomColor="#182d52"
+          topColor="#382218"
+          ribbonColor="#e6c373"
+        />
+        <GiftContactShadow x={0.58} z={1.38} radiusX={0.23} radiusZ={0.17} rotationY={0.28} map={skirtTextures.shadowMap} />
+        <BoutiqueEnvelopeBox
+          position={[0.58, yAt(0.58, 1.38), 1.38]}
+          rotationY={0.28}
+          size={[0.42, 0.11, 0.28]}
+          boxColor="#134630"
+          ribbonColor="#ebd08d"
+        />
+
+        {/* Cluster Front-Sinistra */}
+        <GiftContactShadow x={-0.38} z={1.16} radiusX={0.2} radiusZ={0.2} rotationY={0.28} map={skirtTextures.shadowMap} />
         <OctagonalGiftBox
-          position={[-0.38, 0, 1.18]}
+          position={[-0.38, yAt(-0.38, 1.16), 1.16]}
           rotationY={0.28}
           radius={0.18}
           height={0.21}
           boxColor="#522040"
           ribbonColor="#ebc49f"
         />
+        <GiftContactShadow x={-0.9} z={0.86} radiusX={0.24} radiusZ={0.21} rotationY={0.44} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[-0.9, yAt(-0.9, 0.86), 0.86]}
+          rotationY={0.44}
+          size={[0.42, 0.28, 0.36]}
+          boxColor="#8c1d2b"
+          ribbonColor="#faf0da"
+        />
+        <GiftContactShadow x={-0.52} z={0.72} radiusX={0.13} radiusZ={0.13} rotationY={0.32} map={skirtTextures.shadowMap} />
         <TallTowerGiftBox
-          position={[0.48, 0, 1.06]}
-          rotationY={-0.24}
-          width={0.17}
-          height={0.39}
-          boxColor="#f3e8d4"
-          ribbonColor="#9e2230"
+          position={[-0.52, yAt(-0.52, 0.72), 0.72]}
+          rotationY={0.32}
+          width={0.16}
+          height={0.35}
+          boxColor="#184a34"
+          ribbonColor="#e5c172"
         />
+
+        {/* Cluster Fianco Ovest (Sinistra) */}
+        <GiftContactShadow x={-1.24} z={0.1} radiusX={0.2} radiusZ={0.21} rotationY={0.26} map={skirtTextures.shadowMap} />
         <SteppedGiftBox
-          position={[1.28, 0, 0.06]}
-          rotationY={-0.68}
-          size={[0.32, 0.24, 0.32]}
-          boxColor="#164f37"
-          ribbonColor="#e2c27a"
-        />
-        <SteppedGiftBox
-          position={[-1.26, 0, 0.08]}
+          position={[-1.24, yAt(-1.24, 0.1), 0.1]}
           rotationY={0.26}
           size={[0.34, 0.22, 0.36]}
           boxColor="#9c5834"
           ribbonColor="#faf0dc"
         />
+        <GiftContactShadow x={-1.12} z={-0.46} radiusX={0.2} radiusZ={0.2} map={skirtTextures.shadowMap} />
+        <CylinderHatBox
+          position={[-1.12, yAt(-1.12, -0.46), -0.46]}
+          radius={0.19}
+          height={0.25}
+          boxColor="#1b3159"
+          ribbonColor="#f2dfb3"
+        />
+        <GiftContactShadow x={-1.48} z={-0.22} radiusX={0.12} radiusZ={0.22} rotationY={0.18} map={skirtTextures.shadowMap} />
+        <CylindricalBolsterGift
+          position={[-1.48, yAt(-1.48, -0.22), -0.22]}
+          rotationY={0.18}
+          radius={0.082}
+          length={0.36}
+          boxColor="#f4ead7"
+          ribbonColor="#8c1d2b"
+        />
+
+        {/* Cluster Retro-Sinistra */}
+        <GiftContactShadow x={-0.74} z={-0.92} radiusX={0.22} radiusZ={0.19} rotationY={-0.52} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[-0.74, yAt(-0.74, -0.92), -0.92]}
+          rotationY={-0.52}
+          size={[0.38, 0.26, 0.32]}
+          boxColor="#f3e8d4"
+          ribbonColor="#8c1d2b"
+        />
+        <GiftContactShadow x={-0.32} z={-0.94} radiusX={0.13} radiusZ={0.13} rotationY={0.18} map={skirtTextures.shadowMap} />
+        <TallTowerGiftBox
+          position={[-0.32, yAt(-0.32, -0.94), -0.94]}
+          rotationY={0.18}
+          width={0.17}
+          height={0.37}
+          boxColor="#6e1523"
+          ribbonColor="#e6c373"
+        />
+
+        {/* Cluster Retro / Nord-Est */}
+        <GiftContactShadow x={0.16} z={-1.26} radiusX={0.26} radiusZ={0.21} rotationY={2.75} map={skirtTextures.shadowMap} />
+        <StackedGiftPair
+          position={[0.16, yAt(0.16, -1.26), -1.26]}
+          rotationY={2.75}
+          bottomColor="#841b28"
+          topColor="#f5ebd6"
+          ribbonColor="#e5c170"
+        />
+        <GiftContactShadow x={0.74} z={-0.96} radiusX={0.22} radiusZ={0.22} rotationY={0.5} map={skirtTextures.shadowMap} />
         <OctagonalGiftBox
-          position={[0.74, 0, -0.96]}
+          position={[0.74, yAt(0.74, -0.96), -0.96]}
           rotationY={0.5}
           radius={0.21}
           height={0.24}
           boxColor="#557564"
           ribbonColor="#f0d592"
         />
-        <SteppedGiftBox
-          position={[-0.72, 0, -0.92]}
-          rotationY={-0.52}
-          size={[0.38, 0.26, 0.32]}
-          boxColor="#f3e8d4"
-          ribbonColor="#8c1d2b"
+        <GiftContactShadow x={0.58} z={-1.38} radiusX={0.21} radiusZ={0.16} rotationY={-0.42} map={skirtTextures.shadowMap} />
+        <BoutiqueEnvelopeBox
+          position={[0.58, yAt(0.58, -1.38), -1.38]}
+          rotationY={-0.42}
+          size={[0.38, 0.11, 0.26]}
+          boxColor="#c79d4c"
+          ribbonColor="#fbf3e2"
         />
 
-        {/* 2 luci calde sotto-chioma */}
-        <pointLight ref={lightLeftRef} position={[-0.7, 0.45, 0.9]} color="#ffc978" intensity={0} distance={3.5} decay={2} />
-        <pointLight ref={lightRightRef} position={[0.75, 0.45, 0.85]} color="#ffd594" intensity={0} distance={3.5} decay={2} />
+        {/* Cluster Fianco Est (Destra) */}
+        <GiftContactShadow x={1.26} z={0.08} radiusX={0.19} radiusZ={0.19} rotationY={-0.68} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[1.26, yAt(1.26, 0.08), 0.08]}
+          rotationY={-0.68}
+          size={[0.32, 0.24, 0.32]}
+          boxColor="#164f37"
+          ribbonColor="#e2c27a"
+        />
+        <GiftContactShadow x={1.08} z={-0.44} radiusX={0.19} radiusZ={0.19} map={skirtTextures.shadowMap} />
+        <CylinderHatBox
+          position={[1.08, yAt(1.08, -0.44), -0.44]}
+          radius={0.175}
+          height={0.21}
+          boxColor="#4d1d3b"
+          ribbonColor="#f0d399"
+        />
+
+        {/* 3 luci calde sotto-chioma distribuite a 120° */}
+        <pointLight ref={lightFrontRef} position={[0, 0.48, 1.05]} color="#ffcf82" intensity={0} distance={3.9} decay={1.9} />
+        <pointLight ref={lightBackLeftRef} position={[-0.92, 0.48, -0.54]} color="#ffd594" intensity={0} distance={3.9} decay={1.9} />
+        <pointLight ref={lightBackRightRef} position={[0.92, 0.48, -0.54]} color="#ffc978" intensity={0} distance={3.9} decay={1.9} />
       </group>
     </group>
   );
