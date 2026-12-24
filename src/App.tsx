@@ -55,6 +55,7 @@ export function App() {
     phase: "prelude",
     hold: 0,
     spiral: 0,
+    climax: 0,
   });
 
   const [activeCard, setActiveCard] = useState<BigliettoFamiglia | null>(null);
@@ -66,6 +67,8 @@ export function App() {
   const holdRafRef = useRef<number | null>(null);
   const decayRafRef = useRef<number | null>(null);
   const igniteRafRef = useRef<number | null>(null);
+  const climaxRafRef = useRef<number | null>(null);
+  const carillonStartTimerRef = useRef<number | null>(null);
   const macroTimerRef = useRef<number | null>(null);
   const lastShimmerBucket = useRef<number>(-1);
 
@@ -95,6 +98,8 @@ export function App() {
       if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
       if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
       if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+      if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
+      if (carillonStartTimerRef.current) window.clearTimeout(carillonStartTimerRef.current);
       if (macroTimerRef.current) window.clearTimeout(macroTimerRef.current);
     };
   }, []);
@@ -186,14 +191,40 @@ export function App() {
     holdMV.set(1);
 
     const startSpiral = Math.max(0.16, ignitionStateRef.current.spiral);
-    ignitionStateRef.current = { phase: "igniting", hold: 1, spiral: startSpiral };
+    ignitionStateRef.current = { phase: "igniting", hold: 1, spiral: startSpiral, climax: 0 };
     setIgnitionPhase("igniting");
 
     haptics.spiralClimb();
-    soundEngine.playGrandIgnitionCascade();
+    soundEngine.playIgnitionSpiralClimb();
 
     const startTime = performance.now();
-    const duration = 2050;
+    const duration = 1950;
+
+    const triggerApexClimax = () => {
+      haptics.apexBurst();
+      soundEngine.playApexClimaxImpact();
+
+      const climaxStart = performance.now();
+      const climaxDuration = 2600;
+      const tickClimax = (now: number) => {
+        const c = Math.min(1, (now - climaxStart) / climaxDuration);
+        ignitionStateRef.current.climax = c < 1 ? Math.max(0.002, c) : 0;
+        if (c < 1) {
+          climaxRafRef.current = requestAnimationFrame(tickClimax);
+        } else {
+          climaxRafRef.current = null;
+        }
+      };
+      climaxRafRef.current = requestAnimationFrame(tickClimax);
+
+      if (carillonStartTimerRef.current) {
+        window.clearTimeout(carillonStartTimerRef.current);
+      }
+      carillonStartTimerRef.current = window.setTimeout(() => {
+        carillonStartTimerRef.current = null;
+        activateCarillonIfEnabled();
+      }, 1250);
+    };
 
     const tick = (now: number) => {
       const raw = Math.min(1, (now - startTime) / duration);
@@ -207,9 +238,9 @@ export function App() {
         igniteRafRef.current = requestAnimationFrame(tick);
       } else {
         igniteRafRef.current = null;
-        ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1 };
+        ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1, climax: 0.002 };
         setIgnitionPhase("lit");
-        activateCarillonIfEnabled();
+        triggerApexClimax();
       }
     };
 
@@ -221,21 +252,34 @@ export function App() {
     if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
     if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
     if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+    if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
+    if (carillonStartTimerRef.current) {
+      window.clearTimeout(carillonStartTimerRef.current);
+      carillonStartTimerRef.current = null;
+    }
 
     setIsHoldingIgnite(false);
     holdMV.set(1);
-    ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1 };
+    ignitionStateRef.current = { phase: "lit", hold: 1, spiral: 1, climax: 0 };
     setIgnitionPhase("lit");
     activateCarillonIfEnabled();
   }, [activateCarillonIfEnabled, holdMV]);
 
   const handleReplayIgnition = useCallback(() => {
     closeAllCardViews();
+    if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+    if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
+    if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
+    if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
+    if (carillonStartTimerRef.current) {
+      window.clearTimeout(carillonStartTimerRef.current);
+      carillonStartTimerRef.current = null;
+    }
     soundEngine.stopCarillon();
     setCarillonOn(false);
     setFocusedCardId(null);
     holdMV.set(0);
-    ignitionStateRef.current = { phase: "prelude", hold: 0, spiral: 0 };
+    ignitionStateRef.current = { phase: "prelude", hold: 0, spiral: 0, climax: 0 };
     setIgnitionPhase("prelude");
   }, [closeAllCardViews, holdMV]);
 

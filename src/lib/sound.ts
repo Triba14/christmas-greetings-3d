@@ -5,9 +5,13 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private echoInput: GainNode | null = null;
+  private reugeReverbInput: GainNode | null = null;
+  private carillonMasterGain: GainNode | null = null;
   private enabled = true;
   private carillonTimer: number | null = null;
   private carillonStep = 0;
+  private carillonNextNoteTime = 0;
+  private carillonSessionId = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -47,6 +51,7 @@ class SoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.setupEchoBus(this.ctx);
+      this.setupReugeReverb(this.ctx);
     }
     if ((this.ctx.state as string) !== "running") {
       this.ctx.resume().catch(() => {});
@@ -77,6 +82,43 @@ class SoundEngine {
     wetGain.connect(ctx.destination);
 
     this.echoInput = input;
+  }
+
+  private setupReugeReverb(ctx: AudioContext) {
+    const duration = 1.15;
+    const length = Math.floor(ctx.sampleRate * duration);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        const env = Math.pow(1 - t, 2.75);
+        const white = (Math.random() * 2 - 1) * env;
+        // One-pole lowpass (~2600 Hz) for warm wooden resonance box tail
+        lp = lp + 0.24 * (white - lp);
+        data[i] = lp * (ch === 0 ? 1 : 0.96);
+      }
+    }
+
+    const input = ctx.createGain();
+    const convolver = ctx.createConvolver();
+    convolver.buffer = impulse;
+
+    const wetFilter = ctx.createBiquadFilter();
+    wetFilter.type = "lowpass";
+    wetFilter.frequency.setValueAtTime(2600, ctx.currentTime);
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.setValueAtTime(0.38, ctx.currentTime);
+
+    input.connect(convolver);
+    convolver.connect(wetFilter);
+    wetFilter.connect(wetGain);
+    wetGain.connect(ctx.destination);
+
+    this.reugeReverbInput = input;
   }
 
   public playPaperRustle(duration = 0.24, volume = 0.08) {
@@ -131,45 +173,44 @@ class SoundEngine {
     osc.stop(now + 0.18);
   }
 
-  public playGrandIgnitionCascade() {
+  public playIgnitionSpiralClimb() {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(3800, now);
+    filter.frequency.setValueAtTime(4200, now);
     filter.connect(ctx.destination);
-    if (this.echoInput) filter.connect(this.echoInput);
+    if (this.reugeReverbInput) filter.connect(this.reugeReverbInput);
 
-    // 16 note scintillanti in accelerazione lungo i ~2.0s della salita + micro-impulsi sub-armonici
+    // 16 note scintillanti in Fmaj9 / C13sus4 lungo i ~1.95s della salita + micro-impulsi sub-armonici
     const scaleNotes = [
-      261.63, 293.66, 329.63, 392.0, 440.0, 493.88, 523.25, 587.33,
-      659.25, 783.99, 880.0, 987.77, 1046.5, 1174.66, 1318.51, 1567.98,
+      349.23, 392.0, 440.0, 523.25, 587.33, 659.25, 698.46, 783.99,
+      880.0, 1046.5, 1174.66, 1318.51, 1396.91, 1567.98, 1760.0, 2093.0,
     ];
 
     let offset = 0;
     for (let i = 0; i < 16; i++) {
-      const stepDur = 0.145 - i * 0.0042; // accelera dolcemente
+      const stepDur = 0.138 - i * 0.004;
       const start = now + offset;
       offset += stepDur;
 
-      // Nota celesta
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(scaleNotes[i], start);
 
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.036, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.78);
+      gain.gain.exponentialRampToValueAtTime(0.036, start + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.72);
 
       osc.connect(gain);
       gain.connect(filter);
       osc.start(start);
-      osc.stop(start + 0.82);
+      osc.stop(start + 0.76);
 
-      // Micro-impulso sub-armonico caldo (72 Hz -> 138 Hz) per risonanza fisica su smartphone
+      // Micro-impulso sub-armonico caldo (72 Hz -> 138 Hz)
       const subOsc = ctx.createOscillator();
       const subGain = ctx.createGain();
       subOsc.type = "sine";
@@ -184,25 +225,66 @@ class SoundEngine {
       subOsc.start(start);
       subOsc.stop(start + 0.095);
     }
+  }
 
-    // Accordo pieno e caldo quando la spirale accende la Stella (~1.85s)
-    const apexChord = [523.25, 659.25, 783.99, 987.77, 1318.51];
-    apexChord.forEach((freq, idx) => {
+  public playApexClimaxImpact() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Sub-drop caldo e cinematografico (112 Hz -> 46 Hz)
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(112, now);
+    sub.frequency.exponentialRampToValueAtTime(46, now + 0.45);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.18, now + 0.018);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.56);
+
+    // 2. Accordo pieno Fmaj9 di risoluzione (celesta + armoniche cristalline)
+    const chordMaster = ctx.createGain();
+    chordMaster.gain.setValueAtTime(0.95, now);
+    chordMaster.connect(ctx.destination);
+    if (this.reugeReverbInput) chordMaster.connect(this.reugeReverbInput);
+
+    const chordFreqs = [349.23, 440.0, 523.25, 659.25, 783.99, 1046.5, 1396.91];
+    chordFreqs.forEach((freq, idx) => {
+      const start = now + idx * 0.016;
+      const pan = -0.35 + (idx / (chordFreqs.length - 1)) * 0.7;
+      this.playReugeTine(freq, start, 0.95 / (idx * 0.14 + 1), pan, chordMaster);
+    });
+
+    // 3. Cascata di 14 campanellini / wind-chimes scintillanti verso l'alto
+    for (let i = 0; i < 14; i++) {
+      const start = now + 0.07 + i * 0.048;
+      const chimeFreq = 1400 + ((i * 387) % 2200);
+      const pan = ((i % 2 === 0 ? -1 : 1) * (0.15 + (i / 14) * 0.5));
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const start = now + 1.85 + idx * 0.035;
       osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, start);
-
+      osc.frequency.setValueAtTime(chimeFreq, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.048 / (idx * 0.25 + 1), start + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.75);
+      gain.gain.exponentialRampToValueAtTime(0.022, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
 
       osc.connect(gain);
-      gain.connect(filter);
+      if (ctx.createStereoPanner) {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(pan, start);
+        gain.connect(panner);
+        panner.connect(chordMaster);
+      } else {
+        gain.connect(chordMaster);
+      }
       osc.start(start);
-      osc.stop(start + 1.8);
-    });
+      osc.stop(start + 0.88);
+    }
   }
 
   public playCameraSwoosh() {
@@ -290,70 +372,68 @@ class SoundEngine {
     });
   }
 
-  private playCarillonNote(freq: number, bassFreq?: number) {
-    const ctx = this.ensureContext();
-    if (!ctx || (ctx.state as string) !== "running") return;
-    const now = ctx.currentTime;
+  private playReugeTine(
+    freq: number,
+    time: number,
+    velocity = 1,
+    pan = 0,
+    target?: AudioNode
+  ) {
+    const ctx = this.ctx;
+    if (!ctx) return;
 
+    const dest = target || this.carillonMasterGain || ctx.destination;
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(3400, now);
-    filter.connect(ctx.destination);
-    if (this.echoInput) filter.connect(this.echoInput);
+    filter.frequency.setValueAtTime(3600 + velocity * 1400, time);
 
-    // 1. Corpo caldo fondamentale
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.7, Math.min(0.7, pan)), time);
+      filter.connect(panner);
+      panner.connect(dest);
+    } else {
+      filter.connect(dest);
+    }
+
+    // 1. Fondamentale calda del pettine d'acciaio
     const fund = ctx.createOscillator();
     const fundGain = ctx.createGain();
     fund.type = "sine";
-    fund.frequency.setValueAtTime(freq, now);
-    fundGain.gain.setValueAtTime(0.0001, now);
-    fundGain.gain.exponentialRampToValueAtTime(0.095, now + 0.014);
-    fundGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
+    fund.frequency.setValueAtTime(freq, time);
+    fundGain.gain.setValueAtTime(0.0001, time);
+    fundGain.gain.exponentialRampToValueAtTime(0.088 * velocity, time + 0.004);
+    fundGain.gain.exponentialRampToValueAtTime(0.0001, time + 1.85);
     fund.connect(fundGain);
     fundGain.connect(filter);
-    fund.start(now);
-    fund.stop(now + 1.7);
+    fund.start(time);
+    fund.stop(time + 1.9);
 
-    // 2. Ottava cristallina
-    const oct = ctx.createOscillator();
-    const octGain = ctx.createGain();
-    oct.type = "sine";
-    oct.frequency.setValueAtTime(freq * 2, now);
-    octGain.gain.setValueAtTime(0.0001, now);
-    octGain.gain.exponentialRampToValueAtTime(0.042, now + 0.01);
-    octGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
-    oct.connect(octGain);
-    octGain.connect(filter);
-    oct.start(now);
-    oct.stop(now + 1.0);
+    // 2. Armonica inarmonica caratteristica Reuge (2.012x, triangle morbida)
+    const harm = ctx.createOscillator();
+    const harmGain = ctx.createGain();
+    harm.type = "triangle";
+    harm.frequency.setValueAtTime(freq * 2.012, time);
+    harmGain.gain.setValueAtTime(0.0001, time);
+    harmGain.gain.exponentialRampToValueAtTime(0.032 * velocity, time + 0.003);
+    harmGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.95);
+    harm.connect(harmGain);
+    harmGain.connect(filter);
+    harm.start(time);
+    harm.stop(time + 1.0);
 
-    // 3. Transiente metallico del dentino del carillon
-    const tine = ctx.createOscillator();
-    const tineGain = ctx.createGain();
-    tine.type = "sine";
-    tine.frequency.setValueAtTime(freq * 3, now);
-    tineGain.gain.setValueAtTime(0.0001, now);
-    tineGain.gain.exponentialRampToValueAtTime(0.018, now + 0.004);
-    tineGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
-    tine.connect(tineGain);
-    tineGain.connect(filter);
-    tine.start(now);
-    tine.stop(now + 0.1);
-
-    // 4. Basso caldo d'accompagnamento ogni 4 note
-    if (bassFreq) {
-      const bass = ctx.createOscillator();
-      const bassGain = ctx.createGain();
-      bass.type = "sine";
-      bass.frequency.setValueAtTime(bassFreq, now);
-      bassGain.gain.setValueAtTime(0.0001, now);
-      bassGain.gain.exponentialRampToValueAtTime(0.055, now + 0.04);
-      bassGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.1);
-      bass.connect(bassGain);
-      bassGain.connect(filter);
-      bass.start(now);
-      bass.stop(now + 2.15);
-    }
+    // 3. Transiente meccanico del dentino sul cilindro (4.04x, ~24ms)
+    const pluck = ctx.createOscillator();
+    const pluckGain = ctx.createGain();
+    pluck.type = "sine";
+    pluck.frequency.setValueAtTime(freq * 4.04, time);
+    pluckGain.gain.setValueAtTime(0.0001, time);
+    pluckGain.gain.exponentialRampToValueAtTime(0.016 * velocity, time + 0.002);
+    pluckGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.026);
+    pluck.connect(pluckGain);
+    pluckGain.connect(filter);
+    pluck.start(time);
+    pluck.stop(time + 0.032);
   }
 
   public startCarillon() {
@@ -361,61 +441,209 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const melody = [
-      523.25, // C5
-      659.25, // E5
-      783.99, // G5
-      987.77, // B5
-      783.99, // G5
-      659.25, // E5
-      440.0,  // A4
-      523.25, // C5
-      659.25, // E5
-      880.0,  // A5
-      659.25, // E5
-      523.25, // C5
-      349.23, // F4
-      440.0,  // A4
-      523.25, // C5
-      659.25, // E5
-      392.0,  // G4
-      493.88, // B4
-      587.33, // D5
-      783.99, // G5
+    this.carillonSessionId += 1;
+    const sessionId = this.carillonSessionId;
+
+    // Master bus dedicato con fade-out pulito allo stop
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.95, ctx.currentTime);
+    master.connect(ctx.destination);
+    if (this.reugeReverbInput) master.connect(this.reugeReverbInput);
+    this.carillonMasterGain = master;
+
+    // "Notturno della Vigilia" — 32 battute in Fa Maggiore (3/4, ~102 BPM = 6 crome per battuta)
+    // 192 step totali: Sezione A (1-8), A' (9-16), Ponte cromatico Williams B (17-24), Finale A'' (25-32)
+    const m2f = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
+
+    type StepVoice = {
+      notes: number[];
+      vel?: number;
+      rubato?: number;
+    };
+
+    // MIDI helper map (C4=60, F4=65, A4=69, Bb4=70, C5=72, D5=74, E5=76, F5=77, G5=79, A5=81, Bb5=82, C6=84)
+    const score: StepVoice[] = [
+      // === SEZIONE A (Battute 1-8): Intimo carillon di Natale ===
+      // B1: Fmaj9 (F3, C4-G4-A4, mel A5 -> C6)
+      { notes: [53, 60, 81], vel: 0.92 }, { notes: [67], vel: 0.55 }, { notes: [69], vel: 0.58 },
+      { notes: [60], vel: 0.52 }, { notes: [67, 84], vel: 0.85 }, { notes: [69], vel: 0.55 },
+      // B2: Fmaj9/E (E3, mel G5 -> A5 -> F5)
+      { notes: [52, 60, 79], vel: 0.88 }, { notes: [67], vel: 0.54 }, { notes: [69, 81], vel: 0.82 },
+      { notes: [60], vel: 0.5 }, { notes: [67, 77], vel: 0.78 }, { notes: [69], vel: 0.52 },
+      // B3: Bbmaj7#11 (Bb2, F3-A3-D4-E4, mel D6 -> C6 -> A5)
+      { notes: [46, 57, 86], vel: 0.95 }, { notes: [62], vel: 0.58 }, { notes: [64, 84], vel: 0.84 },
+      { notes: [57], vel: 0.52 }, { notes: [62, 81], vel: 0.82 }, { notes: [64], vel: 0.54 },
+      // B4: Bbmaj7 (Bb2, mel G5 -> F5)
+      { notes: [46, 57, 79], vel: 0.86 }, { notes: [62], vel: 0.54 }, { notes: [65], vel: 0.56 },
+      { notes: [57, 77], vel: 0.78 }, { notes: [62], vel: 0.5 }, { notes: [65], vel: 0.48 },
+      // B5: Gm9 (G2, D3-F3-A3-Bb3, mel A5 -> Bb5 -> D6)
+      { notes: [43, 58, 81], vel: 0.9 }, { notes: [62], vel: 0.56 }, { notes: [65, 82], vel: 0.84 },
+      { notes: [58], vel: 0.52 }, { notes: [62, 86], vel: 0.88 }, { notes: [65], vel: 0.55 },
+      // B6: C13sus4 (C3, G3-Bb3-D4-F4, mel C6 -> Bb5 -> G5)
+      { notes: [48, 58, 84], vel: 0.9 }, { notes: [62], vel: 0.55 }, { notes: [65, 82], vel: 0.82 },
+      { notes: [58], vel: 0.5 }, { notes: [62, 79], vel: 0.8 }, { notes: [65], vel: 0.52 },
+      // B7: Am7 -> Dm9 (A2 -> D3, mel E5 -> F5 -> A5 -> C6)
+      { notes: [45, 60, 76], vel: 0.86 }, { notes: [64], vel: 0.54 }, { notes: [77], vel: 0.78 },
+      { notes: [50, 65, 81], vel: 0.88 }, { notes: [69], vel: 0.56 }, { notes: [84], vel: 0.84 },
+      // B8: C11 -> C7b9 (C3, mel G5 -> E5 -> C5)
+      { notes: [48, 58, 79], vel: 0.85 }, { notes: [64], vel: 0.52 }, { notes: [76], vel: 0.76 },
+      { notes: [55, 72], vel: 0.74 }, { notes: [61], vel: 0.52 }, { notes: [64], vel: 0.5, rubato: 0.04 },
+
+      // === SEZIONE A' (Battute 9-16): Contrappunto Celesta & Tchaikovsky ===
+      // B9: Fmaj9
+      { notes: [53, 60, 81], vel: 0.95 }, { notes: [69, 84], vel: 0.78 }, { notes: [67, 89], vel: 0.92 },
+      { notes: [60, 88], vel: 0.82 }, { notes: [69, 84], vel: 0.8 }, { notes: [67, 81], vel: 0.74 },
+      // B10: Dm9
+      { notes: [50, 60, 79], vel: 0.9 }, { notes: [65, 81], vel: 0.76 }, { notes: [69, 86], vel: 0.88 },
+      { notes: [60, 84], vel: 0.8 }, { notes: [65, 81], vel: 0.75 }, { notes: [69, 77], vel: 0.7 },
+      // B11: Bbmaj7#11
+      { notes: [46, 57, 86], vel: 0.96 }, { notes: [62, 88], vel: 0.84 }, { notes: [64, 89], vel: 0.94 },
+      { notes: [57, 88], vel: 0.84 }, { notes: [62, 86], vel: 0.82 }, { notes: [64, 84], vel: 0.78 },
+      // B12: Gm7 -> C9
+      { notes: [43, 58, 82], vel: 0.9 }, { notes: [62, 81], vel: 0.78 }, { notes: [65, 79], vel: 0.76 },
+      { notes: [48, 58, 77], vel: 0.84 }, { notes: [64, 76], vel: 0.74 }, { notes: [67, 74], vel: 0.7 },
+      // B13: Fmaj7/A
+      { notes: [45, 60, 84], vel: 0.92 }, { notes: [65, 89], vel: 0.86 }, { notes: [69, 91], vel: 0.95 },
+      { notes: [60, 89], vel: 0.86 }, { notes: [65, 88], vel: 0.82 }, { notes: [69, 86], vel: 0.78 },
+      // B14: Bbm6 (colore nostalgico Williams!)
+      { notes: [46, 58, 85], vel: 0.94 }, { notes: [62, 84], vel: 0.82 }, { notes: [67, 82], vel: 0.8 },
+      { notes: [58, 81], vel: 0.76 }, { notes: [62, 79], vel: 0.72 }, { notes: [67, 77], vel: 0.68 },
+      // B15: F/C -> C7sus4
+      { notes: [48, 60, 81], vel: 0.88 }, { notes: [65, 79], vel: 0.74 }, { notes: [69, 77], vel: 0.72 },
+      { notes: [58, 79], vel: 0.76 }, { notes: [65, 81], vel: 0.78 }, { notes: [67, 79], vel: 0.72 },
+      // B16: Fmaj9 (arpeggio celesta ascendente)
+      { notes: [41, 53, 77], vel: 0.9 }, { notes: [60, 81], vel: 0.72 }, { notes: [65, 84], vel: 0.75 },
+      { notes: [69, 88], vel: 0.78 }, { notes: [72, 91], vel: 0.8 }, { notes: [77], vel: 0.55, rubato: 0.05 },
+
+      // === SEZIONE B (Battute 17-24): Ponte Cromatico John Williams (Dbmaj7#11 -> Abmaj9) ===
+      // B17: Dbmaj7#11
+      { notes: [49, 60, 89], vel: 0.96 }, { notes: [65], vel: 0.58 }, { notes: [67, 87], vel: 0.86 },
+      { notes: [60], vel: 0.54 }, { notes: [65, 84], vel: 0.82 }, { notes: [67], vel: 0.54 },
+      // B18: Dbmaj7
+      { notes: [49, 60, 85], vel: 0.9 }, { notes: [65], vel: 0.55 }, { notes: [68, 84], vel: 0.82 },
+      { notes: [60], vel: 0.5 }, { notes: [65, 80], vel: 0.76 }, { notes: [68], vel: 0.5 },
+      // B19: Abmaj9
+      { notes: [44, 55, 84], vel: 0.94 }, { notes: [58], vel: 0.56 }, { notes: [60, 87], vel: 0.88 },
+      { notes: [55], vel: 0.52 }, { notes: [58, 91], vel: 0.92 }, { notes: [60], vel: 0.56 },
+      // B20: Abmaj7 -> G7alt
+      { notes: [44, 55, 89], vel: 0.9 }, { notes: [60, 87], vel: 0.82 }, { notes: [63, 86], vel: 0.8 },
+      { notes: [43, 59, 83], vel: 0.88 }, { notes: [62], vel: 0.56 }, { notes: [65], vel: 0.54 },
+      // B21: Cm9
+      { notes: [48, 58, 87], vel: 0.92 }, { notes: [62], vel: 0.56 }, { notes: [63, 86], vel: 0.84 },
+      { notes: [58], vel: 0.52 }, { notes: [62, 82], vel: 0.8 }, { notes: [63], vel: 0.54 },
+      // B22: F9sus4 -> F7
+      { notes: [41, 58, 84], vel: 0.88 }, { notes: [60, 82], vel: 0.78 }, { notes: [65, 81], vel: 0.76 },
+      { notes: [57], vel: 0.54 }, { notes: [60], vel: 0.52 }, { notes: [63], vel: 0.5 },
+      // B23: Bbmaj7#11
+      { notes: [46, 57, 86], vel: 0.94 }, { notes: [62, 88], vel: 0.84 }, { notes: [64, 91], vel: 0.92 },
+      { notes: [57, 89], vel: 0.86 }, { notes: [62, 86], vel: 0.82 }, { notes: [64], vel: 0.55 },
+      // B24: C13sus4 -> C9 (scaletta scintillante di ritorno a Fa)
+      { notes: [48, 58, 79], vel: 0.86 }, { notes: [62, 81], vel: 0.78 }, { notes: [65, 82], vel: 0.8 },
+      { notes: [58, 84], vel: 0.82 }, { notes: [64, 86], vel: 0.84 }, { notes: [67, 88], vel: 0.86, rubato: 0.045 },
+
+      // === SEZIONE A'' (Battute 25-32): Gran Finale & Coda Carillon ===
+      // B25: Fmaj9
+      { notes: [41, 60, 89], vel: 0.98 }, { notes: [67, 88], vel: 0.84 }, { notes: [69, 84], vel: 0.82 },
+      { notes: [60, 81], vel: 0.76 }, { notes: [67, 79], vel: 0.74 }, { notes: [69, 81], vel: 0.76 },
+      // B26: Am7/E
+      { notes: [52, 60, 84], vel: 0.92 }, { notes: [64, 88], vel: 0.82 }, { notes: [67, 91], vel: 0.94 },
+      { notes: [60, 89], vel: 0.84 }, { notes: [64, 88], vel: 0.8 }, { notes: [67, 84], vel: 0.76 },
+      // B27: Bbmaj7#11
+      { notes: [46, 57, 86], vel: 0.96 }, { notes: [62, 89], vel: 0.86 }, { notes: [64, 93], vel: 0.96 },
+      { notes: [57, 91], vel: 0.86 }, { notes: [62, 88], vel: 0.82 }, { notes: [64, 86], vel: 0.78 },
+      // B28: Bbm6 (il momento piu dolce del finale)
+      { notes: [46, 58, 85], vel: 0.94 }, { notes: [62, 84], vel: 0.82 }, { notes: [67, 82], vel: 0.8 },
+      { notes: [58, 81], vel: 0.76 }, { notes: [62, 79], vel: 0.72 }, { notes: [67, 77], vel: 0.68 },
+      // B29: Fmaj9/C
+      { notes: [48, 60, 81], vel: 0.9 }, { notes: [65, 84], vel: 0.8 }, { notes: [69, 89], vel: 0.9 },
+      { notes: [60, 88], vel: 0.82 }, { notes: [65, 86], vel: 0.78 }, { notes: [69, 84], vel: 0.74 },
+      // B30: Gm9 -> C13
+      { notes: [43, 58, 82], vel: 0.88 }, { notes: [62, 81], vel: 0.76 }, { notes: [65, 79], vel: 0.74 },
+      { notes: [48, 58, 76], vel: 0.8 }, { notes: [64, 79], vel: 0.74 }, { notes: [67, 82], vel: 0.76 },
+      // B31: Fmaj9 (cascata lenta da carillon)
+      { notes: [41, 60, 81], vel: 0.86 }, { notes: [67, 79], vel: 0.72 }, { notes: [69, 77], vel: 0.68 },
+      { notes: [60, 76], vel: 0.64 }, { notes: [67, 72], vel: 0.6 }, { notes: [69], vel: 0.52 },
+      // B32: Fmaj9 (risoluzione sospesa e respiro prima del loop)
+      { notes: [41, 53, 77], vel: 0.84 }, { notes: [65, 84], vel: 0.72 }, { notes: [72, 93], vel: 0.78 },
+      { notes: [], vel: 0 }, { notes: [], vel: 0 }, { notes: [], vel: 0, rubato: 0.14 },
     ];
 
-    const bassCycle = [261.63, 220.0, 174.61, 196.0]; // C4, A3, F3, G3
+    const stepDuration = 60 / 102 / 2; // croma a 102 BPM (~0.2941s)
+    const scheduleAheadTime = 0.12;
+    this.carillonNextNoteTime = ctx.currentTime + 0.04;
 
-    const tick = () => {
-      if (!this.enabled) {
+    const scheduleStep = (stepIdx: number, when: number) => {
+      if (this.carillonSessionId !== sessionId) return;
+      const step = score[stepIdx % score.length];
+      const vel = step.vel ?? 0.75;
+      step.notes.forEach((midi, i) => {
+        const pan = ((midi - 66) / 28) * 0.48;
+        const humanize = i * 0.008; // micro-arpeggio naturale dei dentini
+        this.playReugeTine(m2f(midi), when + humanize, vel, pan, master);
+      });
+    };
+
+    const scheduler = () => {
+      if (!this.enabled || this.carillonSessionId !== sessionId || !this.ctx) {
         this.stopCarillon();
         return;
       }
-      const step = this.carillonStep;
-      const freq = melody[step % melody.length];
-      const bassFreq = step % 4 === 0 ? bassCycle[Math.floor(step / 4) % bassCycle.length] : undefined;
-      this.playCarillonNote(freq, bassFreq);
-      this.carillonStep++;
+      if ((this.ctx.state as string) !== "running") return;
+
+      // Risincronizza se il browser aveva messo in pausa il tab
+      if (this.carillonNextNoteTime < this.ctx.currentTime - 0.25) {
+        this.carillonNextNoteTime = this.ctx.currentTime + 0.02;
+      }
+
+      while (this.carillonNextNoteTime < this.ctx.currentTime + scheduleAheadTime) {
+        const step = score[this.carillonStep % score.length];
+        scheduleStep(this.carillonStep, this.carillonNextNoteTime);
+        this.carillonNextNoteTime += stepDuration + (step.rubato ?? 0);
+        this.carillonStep = (this.carillonStep + 1) % score.length;
+      }
     };
 
     if ((ctx.state as string) !== "running") {
       ctx
         .resume()
         .then(() => {
-          if (this.carillonTimer !== null) tick();
+          if (this.carillonSessionId === sessionId && this.ctx) {
+            this.carillonNextNoteTime = this.ctx.currentTime + 0.03;
+            scheduler();
+          }
         })
         .catch(() => {});
     } else {
-      tick();
+      scheduler();
     }
 
-    this.carillonTimer = window.setInterval(tick, 620);
+    this.carillonTimer = window.setInterval(scheduler, 25);
   }
 
   public stopCarillon() {
+    this.carillonSessionId += 1;
     if (this.carillonTimer !== null) {
       window.clearInterval(this.carillonTimer);
       this.carillonTimer = null;
+    }
+    if (this.carillonMasterGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const gainNode = this.carillonMasterGain;
+      this.carillonMasterGain = null;
+      try {
+        gainNode.gain.cancelScheduledValues(now);
+        gainNode.gain.setValueAtTime(Math.max(0.0001, gainNode.gain.value), now);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+        window.setTimeout(() => {
+          try {
+            gainNode.disconnect();
+          } catch {
+            // ignore
+          }
+        }, 180);
+      } catch {
+        // ignore
+      }
     }
   }
 }

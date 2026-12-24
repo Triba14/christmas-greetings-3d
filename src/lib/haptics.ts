@@ -88,6 +88,13 @@ export const haptics = {
     triggerIosTapticTick();
   },
 
+  apexBurst() {
+    if (canVibrate()) {
+      navigator.vibrate([45, 28, 85, 35, 30]);
+    }
+    triggerIosTapticTick();
+  },
+
   stop() {
     if (canVibrate()) {
       navigator.vibrate(0);

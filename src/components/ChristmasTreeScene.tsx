@@ -23,6 +23,7 @@ export interface IgnitionLiveState {
   phase: IgnitionPhase;
   hold: number;
   spiral: number;
+  climax: number;
 }
 
 interface ChristmasTreeSceneProps {
@@ -849,6 +850,7 @@ const FAIRY_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
   uniform float uIgnitionY;
+  uniform float uClimax;
   attribute float aScale;
   attribute float aPhase;
   varying float vTwinkle;
@@ -859,9 +861,13 @@ const FAIRY_VERTEX = /* glsl */ `
     vTwinkle = 0.68 + 0.32 * sin(uTime * 2.2 + aPhase);
     float lit = smoothstep(position.y - 0.28, position.y + 0.05, uIgnitionY);
     float flash = exp(-pow((uIgnitionY - position.y) * 3.2, 2.0));
+    float crownY = mix(2.85, -2.15, smoothstep(0.0, 0.65, uClimax));
+    float crownFlash = (uClimax > 0.001 && uClimax < 0.99)
+      ? exp(-pow((position.y - crownY) * 2.2, 2.0)) * sin(min(1.0, uClimax / 0.78) * 3.14159)
+      : 0.0;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle + flash * 0.65) * max(0.01, lit);
+    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle + flash * 0.65 + crownFlash * 0.95) * max(0.01, lit);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -869,6 +875,7 @@ const FAIRY_VERTEX = /* glsl */ `
 const FAIRY_FRAGMENT = /* glsl */ `
   uniform float uOpenedRatio;
   uniform float uIgnitionY;
+  uniform float uClimax;
   varying float vTwinkle;
   varying float vPosY;
 
@@ -882,11 +889,15 @@ const FAIRY_FRAGMENT = /* glsl */ `
     float halo = pow(1.0 - dist * 2.0, 2.5);
     float core = smoothstep(0.22, 0.0, dist);
     float flash = exp(-pow((uIgnitionY - vPosY) * 3.2, 2.0)) * 0.85;
+    float crownY = mix(2.85, -2.15, smoothstep(0.0, 0.65, uClimax));
+    float crownFlash = (uClimax > 0.001 && uClimax < 0.99)
+      ? exp(-pow((vPosY - crownY) * 2.2, 2.0)) * sin(min(1.0, uClimax / 0.78) * 3.14159) * 1.45
+      : 0.0;
 
     vec3 warmAmber = vec3(1.5, 1.05, 0.42);
     vec3 warmWhite = vec3(2.4, 1.85, 1.05);
 
-    float boost = 1.0 + uOpenedRatio * 0.38 + flash;
+    float boost = 1.0 + uOpenedRatio * 0.38 + flash + crownFlash;
     vec3 col = (warmAmber * halo * 1.15 + warmWhite * core * 1.35) * (0.78 + 0.45 * vTwinkle) * boost;
     float alpha = clamp((halo * 0.9 + core) * lit, 0.0, 1.0);
 
@@ -961,6 +972,7 @@ function WarmFairyLightsAndGarland({
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uOpenedRatio: { value: 0 },
       uIgnitionY: { value: -2.3 },
+      uClimax: { value: 0 },
     };
 
     const beadCount = 240;
@@ -1003,6 +1015,7 @@ function WarmFairyLightsAndGarland({
 
     materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
     materialRef.current.uniforms.uIgnitionY.value = targetY;
+    materialRef.current.uniforms.uClimax.value = st.climax;
     materialRef.current.uniforms.uOpenedRatio.value = THREE.MathUtils.lerp(
       materialRef.current.uniforms.uOpenedRatio.value,
       openedRatio,
@@ -1441,6 +1454,271 @@ function ApexStar({
 
       <pointLight ref={starLightRef} position={[0, 2.8, 0]} color="#ffd88a" intensity={0} distance={5.5} decay={2} />
     </group>
+  );
+}
+
+// ============================================================================
+// 5b. Botto Finale di Luce al Vertice (Starburst + Shockwave + Pioggia d'Oro)
+// ============================================================================
+const CLIMAX_STARBURST_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CLIMAX_STARBURST_FRAGMENT = /* glsl */ `
+  uniform float uProgress;
+  varying vec2 vUv;
+
+  void main() {
+    if (uProgress <= 0.001 || uProgress >= 0.995) discard;
+
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float env = smoothstep(0.0, 0.06, uProgress) * pow(1.0 - uProgress, 1.85);
+    float angle = atan(vUv.y, vUv.x);
+
+    // 8 raggi rotanti dorati + streak anamorfico orizzontale
+    float rays = pow(max(0.0, cos(angle * 4.0 + uProgress * 2.4)), 10.0) * exp(-r * 2.7);
+    float anamorphic = exp(-abs(vUv.y) * 20.0) * exp(-abs(vUv.x) * 2.6);
+    float core = exp(-r * 6.8);
+    float halo = exp(-r * 2.4) * 0.55;
+
+    float intensity = (core * 1.45 + halo + rays * 1.15 + anamorphic * 0.85) * env;
+    vec3 gold = vec3(2.8, 2.1, 1.1);
+    vec3 ivory = vec3(3.5, 3.0, 2.2);
+    vec3 col = mix(gold, ivory, clamp(core + anamorphic * 0.5, 0.0, 1.0)) * intensity;
+    float alpha = clamp(intensity * 0.9, 0.0, 1.0);
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+function ApexClimaxBurst({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const starburstRef = useRef<THREE.Mesh>(null);
+  const starburstMatRef = useRef<THREE.ShaderMaterial>(null);
+  const shockwaveRef = useRef<THREE.Mesh>(null);
+  const shockwaveMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const flashLightRef = useRef<THREE.PointLight>(null);
+
+  const uniforms = useMemo(
+    () => ({
+      uProgress: { value: 0 },
+    }),
+    []
+  );
+
+  useFrame(({ camera }) => {
+    const c = ignitionStateRef.current.climax;
+    const active = c > 0.001 && c < 0.995;
+
+    if (groupRef.current) {
+      groupRef.current.visible = active;
+    }
+    if (!active) {
+      if (flashLightRef.current) flashLightRef.current.intensity = 0;
+      return;
+    }
+
+    if (starburstRef.current) {
+      starburstRef.current.quaternion.copy(camera.quaternion);
+      const scale = 0.75 + Math.pow(c, 0.45) * 1.45;
+      starburstRef.current.scale.setScalar(scale);
+    }
+    if (starburstMatRef.current) {
+      starburstMatRef.current.uniforms.uProgress.value = c;
+    }
+
+    if (shockwaveRef.current && shockwaveMatRef.current) {
+      shockwaveRef.current.quaternion.copy(camera.quaternion);
+      const ringScale = 0.16 + Math.pow(c, 0.6) * 3.6;
+      shockwaveRef.current.scale.setScalar(ringScale);
+      shockwaveMatRef.current.opacity = Math.pow(1 - c, 2.1) * 0.85;
+    }
+
+    if (flashLightRef.current) {
+      const rise = Math.min(1, c / 0.07);
+      const decay = Math.pow(1 - c, 2.2);
+      flashLightRef.current.intensity = rise * decay * 13.0;
+    }
+  });
+
+  return (
+    <group ref={groupRef} position={[0, 2.8, 0]} visible={false}>
+      <mesh ref={starburstRef}>
+        <planeGeometry args={[4.8, 4.8]} />
+        <shaderMaterial
+          ref={starburstMatRef}
+          vertexShader={CLIMAX_STARBURST_VERTEX}
+          fragmentShader={CLIMAX_STARBURST_FRAGMENT}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+
+      <mesh ref={shockwaveRef}>
+        <ringGeometry args={[0.91, 1.0, 64]} />
+        <meshBasicMaterial
+          ref={shockwaveMatRef}
+          color="#ffe29a"
+          transparent
+          opacity={0}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      <pointLight
+        ref={flashLightRef}
+        color="#ffe3a3"
+        intensity={0}
+        distance={11}
+        decay={1.8}
+      />
+    </group>
+  );
+}
+
+const CLIMAX_SPARK_VERTEX = /* glsl */ `
+  uniform float uProgress;
+  uniform float uPixelRatio;
+  attribute vec3 aVelocity;
+  attribute float aSize;
+  attribute float aPhase;
+  attribute float aColorMix;
+  varying float vAlpha;
+  varying float vColorMix;
+  varying float vTwinkle;
+
+  void main() {
+    vColorMix = aColorMix;
+    float t = uProgress * 2.6;
+    float drag = (1.0 - exp(-t * 2.3)) / 2.3;
+
+    vec3 pos = aVelocity * drag;
+    pos.y -= 0.5 * 1.48 * t * t;
+    // Leggera brezza elicoidale
+    float swirl = t * 0.65 + aPhase;
+    pos.x += sin(swirl) * 0.08 * t;
+    pos.z += cos(swirl) * 0.08 * t;
+
+    float fadeIn = smoothstep(0.0, 0.06, uProgress);
+    float fadeOut = 1.0 - smoothstep(0.55, 0.99, uProgress);
+    vAlpha = fadeIn * fadeOut;
+    vTwinkle = 0.65 + 0.35 * sin(uProgress * 24.0 + aPhase * 3.0);
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (115.0 / -mvPos.z) * (0.7 + 0.3 * vTwinkle) * (1.0 - uProgress * 0.45);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const CLIMAX_SPARK_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+  varying float vColorMix;
+  varying float vTwinkle;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    float d = length(gl_PointCoord - vec2(0.5));
+    if (d > 0.5) discard;
+
+    float glow = pow(1.0 - d * 2.0, 2.2);
+    float core = smoothstep(0.2, 0.0, d);
+
+    vec3 warmGold = vec3(2.5, 1.75, 0.65);
+    vec3 champagne = vec3(3.1, 2.6, 1.85);
+    vec3 col = mix(warmGold, champagne, vColorMix) * (glow * 0.9 + core * 1.3) * vTwinkle;
+
+    gl_FragColor = vec4(col, clamp((glow + core) * vAlpha, 0.0, 1.0));
+  }
+`;
+
+function ClimaxStardustShower({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const pointsRef = useRef<THREE.Points>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const { geometry, uniforms } = useMemo(() => {
+    const count = 320;
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const colorMix = new Float32Array(count);
+
+    let seed = 424242;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    for (let i = 0; i < count; i++) {
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const speed = 1.4 + rand() * 3.1;
+
+      velocities[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+      velocities[i * 3 + 1] = Math.cos(phi) * speed * 0.85 + 0.95;
+      velocities[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+
+      sizes[i] = 0.75 + rand() * 1.35;
+      phases[i] = rand() * Math.PI * 2;
+      colorMix[i] = rand();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("aVelocity", new THREE.BufferAttribute(velocities, 3));
+    geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute("aColorMix", new THREE.BufferAttribute(colorMix, 1));
+
+    const uni = {
+      uProgress: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    };
+
+    return { geometry: geo, uniforms: uni };
+  }, []);
+
+  useFrame(() => {
+    const c = ignitionStateRef.current.climax;
+    const active = c > 0.001 && c < 0.995;
+    if (pointsRef.current) {
+      pointsRef.current.visible = active;
+    }
+    if (active && matRef.current) {
+      matRef.current.uniforms.uProgress.value = c;
+    }
+  });
+
+  return (
+    <points ref={pointsRef} position={[0, 2.8, 0]} geometry={geometry} visible={false}>
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={CLIMAX_SPARK_VERTEX}
+        fragmentShader={CLIMAX_SPARK_FRAGMENT}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+      />
+    </points>
   );
 }
 
@@ -2021,7 +2299,9 @@ function CameraRig({
     }
 
     const st = ignitionStateRef.current;
-    const targetR = st.phase === "prelude" ? 10.8 : 9.7;
+    const climaxRecoil =
+      st.climax > 0.001 && st.climax < 0.99 ? Math.sin(st.climax * Math.PI) * 0.24 : 0;
+    const targetR = (st.phase === "prelude" ? 10.8 : 9.7) + climaxRecoil;
     const targetY = st.phase === "prelude" ? -0.1 : 0.28;
     const curR = Math.hypot(camera.position.x, camera.position.z);
 
@@ -2214,6 +2494,8 @@ export function ChristmasTreeScene({
             <IgnitionSpiralWave ignitionStateRef={ignitionStateRef} />
             <LayeredSecondaryBaubles placements={placements} />
             <ApexStar ignitionStateRef={ignitionStateRef} />
+            <ApexClimaxBurst ignitionStateRef={ignitionStateRef} />
+            <ClimaxStardustShower ignitionStateRef={ignitionStateRef} />
 
             {placements.map((placement, idx) => (
               <OrnamentNode
