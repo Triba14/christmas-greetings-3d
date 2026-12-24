@@ -2347,6 +2347,7 @@ function ApexClimaxBurst({
   const descendingHaloRef = useRef<THREE.Mesh>(null);
   const haloMatRef = useRef<THREE.ShaderMaterial>(null);
   const flashLightRef = useRef<THREE.PointLight>(null);
+  const warmupFramesRef = useRef(2);
 
   const { starburstUniforms, haloUniforms } = useMemo(
     () => ({
@@ -2357,6 +2358,17 @@ function ApexClimaxBurst({
   );
 
   useFrame(({ camera }) => {
+    // Pre-compila gli shader GPU nei primi 2 frame (a opacità 0) per zero lag al primo botto
+    if (warmupFramesRef.current > 0) {
+      warmupFramesRef.current--;
+      if (groupRef.current) groupRef.current.visible = true;
+      if (descendingHaloRef.current) descendingHaloRef.current.visible = true;
+      if (starburstMatRef.current) starburstMatRef.current.uniforms.uProgress.value = 0;
+      if (haloMatRef.current) haloMatRef.current.uniforms.uOpacity.value = 0;
+      if (flashLightRef.current) flashLightRef.current.intensity = 0;
+      return;
+    }
+
     const c = ignitionStateRef.current.climax;
     const active = c > 0.001 && c < 0.995;
 
@@ -2370,7 +2382,7 @@ function ApexClimaxBurst({
 
     if (starburstRef.current && starburstMatRef.current) {
       starburstRef.current.quaternion.copy(camera.quaternion);
-      const scale = 0.8 + Math.pow(c, 0.45) * 1.35;
+      const scale = 0.72 + Math.pow(c, 0.48) * 1.05;
       starburstRef.current.scale.setScalar(scale);
       starburstMatRef.current.uniforms.uProgress.value = c;
     }
@@ -2384,21 +2396,21 @@ function ApexClimaxBurst({
         const radScale = (getTreeRadiusAtY(y) + 0.34) / 0.78;
         descendingHaloRef.current.position.y = y;
         descendingHaloRef.current.scale.set(radScale, radScale, 1);
-        haloMatRef.current.uniforms.uOpacity.value = Math.sin(waveT * Math.PI) * 0.52;
+        haloMatRef.current.uniforms.uOpacity.value = Math.sin(waveT * Math.PI) * 0.4;
       }
     }
 
     if (flashLightRef.current) {
-      const rise = THREE.MathUtils.smoothstep(c, 0, 0.1);
-      const decay = Math.pow(1 - c, 2.1);
-      flashLightRef.current.intensity = rise * decay * 10.5;
+      const rise = THREE.MathUtils.smoothstep(c, 0, 0.12);
+      const decay = Math.pow(1 - c, 2.2);
+      flashLightRef.current.intensity = rise * decay * 6.2;
     }
   });
 
   return (
-    <group ref={groupRef} visible={false}>
+    <group ref={groupRef} visible={true}>
       <mesh ref={starburstRef} position={[0, STAR_CENTER_Y, 0]}>
-        <planeGeometry args={[6.2, 6.2]} />
+        <planeGeometry args={[4.6, 4.6]} />
         <shaderMaterial
           ref={starburstMatRef}
           vertexShader={CLIMAX_STARBURST_VERTEX}
@@ -2525,9 +2537,10 @@ function ClimaxStardustShower({
 }) {
   const pointsRef = useRef<THREE.Points>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
+  const warmupFramesRef = useRef(2);
 
   const { geometry, uniforms } = useMemo(() => {
-    const count = 420;
+    const count = 240;
     const positions = new Float32Array(count * 3);
     const kinds = new Float32Array(count);
     const params = new Float32Array(count * 4);
@@ -2576,6 +2589,12 @@ function ClimaxStardustShower({
   }, []);
 
   useFrame(() => {
+    if (warmupFramesRef.current > 0) {
+      warmupFramesRef.current--;
+      if (pointsRef.current) pointsRef.current.visible = true;
+      if (matRef.current) matRef.current.uniforms.uProgress.value = 0;
+      return;
+    }
     const c = ignitionStateRef.current.climax;
     const active = c > 0.001 && c < 0.995;
     if (pointsRef.current) {
@@ -2587,7 +2606,7 @@ function ClimaxStardustShower({
   });
 
   return (
-    <points ref={pointsRef} position={[0, 0, 0]} geometry={geometry} visible={false}>
+    <points ref={pointsRef} position={[0, 0, 0]} geometry={geometry} visible={true}>
       <shaderMaterial
         ref={matRef}
         vertexShader={CLIMAX_SPARK_VERTEX}
@@ -3698,9 +3717,9 @@ function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | n
         worldFocusRange={0.9}
         focalLength={0.055}
         bokehScale={0}
-        resolutionScale={0.75}
+        resolutionScale={0.5}
       />
-      <Bloom mipmapBlur luminanceThreshold={0.92} intensity={1.05} radius={0.64} />
+      <Bloom mipmapBlur levels={5} luminanceThreshold={0.94} intensity={0.98} radius={0.62} />
       <Vignette eskil={false} offset={0.18} darkness={0.74} />
     </EffectComposer>
   );
@@ -3760,11 +3779,16 @@ export function ChristmasTreeScene({
     return placements.find((p) => p.card.id === id) || null;
   }, [macroCardId, isModalOpen, focusedCardId, placements]);
 
+  const isCoarsePointer = useMemo(
+    () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches,
+    []
+  );
+
   return (
     <div className="absolute inset-0 w-full h-full">
       <WebGLErrorBoundary>
         <Canvas
-          dpr={[1, 2]}
+          dpr={isCoarsePointer ? [1, 1.5] : [1, 2]}
           camera={{ position: [0, -0.1, 10.8], fov: 42 }}
           gl={{
             antialias: true,

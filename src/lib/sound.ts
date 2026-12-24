@@ -2,6 +2,10 @@
  * Motore audio procedurale via Web Audio API (zero asset esterni)
  */
 
+// Mini WAV silenzioso (44 byte) per sbloccare la sessione audio su iOS Safari
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private echoInput: GainNode | null = null;
@@ -12,18 +16,64 @@ class SoundEngine {
   private carillonStep = 0;
   private carillonNextNoteTime = 0;
   private carillonSessionId = 0;
+  private iosAudioUnlocked = false;
+  private silentAudioEl: HTMLAudioElement | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
       const unlock = () => {
-        if (this.ctx && (this.ctx.state as string) !== "running") {
-          this.ctx.resume().catch(() => {});
-        }
+        this.unlockFromUserGesture();
       };
-      window.addEventListener("pointerup", unlock, { capture: true, passive: true });
+      window.addEventListener("touchstart", unlock, { capture: true, passive: true });
       window.addEventListener("touchend", unlock, { capture: true, passive: true });
+      window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
       window.addEventListener("click", unlock, { capture: true, passive: true });
       window.addEventListener("keydown", unlock, { capture: true, passive: true });
+    }
+  }
+
+  /** Sblocca Web Audio + sessione Playback su iOS Safari dentro un vero gesto utente */
+  public unlockFromUserGesture() {
+    if (!this.enabled) return;
+
+    // 1. Sblocca HTML5 audio session su iOS Safari (cosi suona anche con selettore silenzioso)
+    if (!this.iosAudioUnlocked && typeof Audio !== "undefined") {
+      try {
+        if (!this.silentAudioEl) {
+          const a = new Audio(SILENT_WAV_DATA_URI);
+          a.setAttribute("playsinline", "true");
+          a.muted = false;
+          a.volume = 0.01;
+          this.silentAudioEl = a;
+        }
+        const p = this.silentAudioEl.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            this.iosAudioUnlocked = true;
+          }).catch(() => {});
+        } else {
+          this.iosAudioUnlocked = true;
+        }
+      } catch {
+        // Ignora
+      }
+    }
+
+    // 2. Crea o riprendi AudioContext sincronamente nel gesto utente + impulso silenzioso
+    const ctx = this.ensureContext();
+    if (ctx) {
+      if ((ctx.state as string) !== "running") {
+        ctx.resume().catch(() => {});
+      }
+      try {
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {
+        // Ignora
+      }
     }
   }
 

@@ -10,15 +10,18 @@ let iosInputEl: HTMLInputElement | null = null;
 function ensureIosHapticSwitch() {
   if (typeof document === "undefined" || iosLabelEl) return;
 
+  // Deve restare nel viewport con dimensione >= 1px e opacity > 0, altrimenti iOS Safari 18 lo esclude dal Taptic Engine
   const container = document.createElement("div");
   container.setAttribute("aria-hidden", "true");
   container.style.position = "fixed";
-  container.style.opacity = "0";
+  container.style.top = "0";
+  container.style.left = "0";
+  container.style.width = "2px";
+  container.style.height = "2px";
+  container.style.opacity = "0.001";
   container.style.pointerEvents = "none";
-  container.style.width = "0";
-  container.style.height = "0";
   container.style.overflow = "hidden";
-  container.style.left = "-9999px";
+  container.style.zIndex = "-1";
 
   const label = document.createElement("label");
   const input = document.createElement("input");

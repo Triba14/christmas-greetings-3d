@@ -325,7 +325,8 @@ export function App() {
         holdRafRef.current = null;
       }
 
-      soundEngine.ensureContext();
+      soundEngine.unlockFromUserGesture();
+      haptics.tick();
       setIsHoldingIgnite(true);
       lastShimmerBucket.current = -1;
 
@@ -405,6 +406,7 @@ export function App() {
   };
 
   const handleToggleCarillon = () => {
+    haptics.tick();
     if (carillonOn) {
       soundEngine.stopCarillon();
       setCarillonOn(false);
@@ -414,6 +416,7 @@ export function App() {
         setSoundEnabled(true);
         soundEngine.setEnabled(true);
       }
+      soundEngine.unlockFromUserGesture();
       soundEngine.startCarillon();
       setCarillonOn(true);
       notify("Carillon di Vigilia attivato");
