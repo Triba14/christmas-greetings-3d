@@ -3083,67 +3083,122 @@ function OrnamentLabelProjector({
 }
 
 // ============================================================================
-// Feature #4: Scia Magica 3D di Polvere d'Oro al Tocco (MagicStardustTrail)
+// Feature #4: Scia Haute-Joaillerie Polvere d'Oro & Scintille Diamante (MagicStardustTrail)
 // ============================================================================
 const TRAIL_VERTEX = /* glsl */ `
   uniform float uPixelRatio;
+  uniform float uTime;
   attribute float aSize;
   attribute float aAlpha;
+  attribute float aLife;
+  attribute float aKind;
+  attribute float aPhase;
   varying float vAlpha;
+  varying float vLife;
+  varying float vKind;
+  varying float vPhase;
 
   void main() {
     vAlpha = aAlpha;
+    vLife = aLife;
+    vKind = aKind;
+    vPhase = aPhase;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * uPixelRatio * (120.0 / max(0.5, -mvPos.z));
+    float bloomCurve = sin(clamp(aLife, 0.0, 1.0) * 3.14159265);
+    float twinkle = aKind > 0.5 ? (0.76 + 0.34 * sin(uTime * 11.5 + aPhase)) : 1.0;
+    float dynamicSize = aSize * (0.45 + 0.75 * bloomCurve) * twinkle;
+    gl_PointSize = dynamicSize * uPixelRatio * (128.0 / max(0.5, -mvPos.z));
     gl_Position = projectionMatrix * mvPos;
   }
 `;
 
 const TRAIL_FRAGMENT = /* glsl */ `
+  uniform float uTime;
   varying float vAlpha;
+  varying float vLife;
+  varying float vKind;
+  varying float vPhase;
 
   void main() {
     if (vAlpha <= 0.01) discard;
-    float d = length(gl_PointCoord - vec2(0.5));
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
     if (d > 0.5) discard;
-    float soft = pow(1.0 - d * 2.0, 2.1);
-    vec3 gold = vec3(2.1, 1.6, 0.72);
-    gl_FragColor = vec4(gold, soft * vAlpha);
+
+    // Transizione cromatica preziosa: avorio incandescente -> oro champagne -> ambra calda
+    vec3 ivory = vec3(2.45, 2.28, 1.85);
+    vec3 champagne = vec3(2.05, 1.62, 0.84);
+    vec3 warmAmber = vec3(1.38, 0.88, 0.28);
+    vec3 col = mix(warmAmber, champagne, smoothstep(0.05, 0.55, vLife));
+    col = mix(col, ivory, smoothstep(0.58, 0.96, vLife));
+
+    float shape = 0.0;
+    if (vKind > 0.5) {
+      // Scintilla diamante a 4 punte ruotata con leggero luccichio
+      float ang = vPhase * 0.65 + uTime * 0.45;
+      float ca = cos(ang);
+      float sa = sin(ang);
+      vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+      float rayX = exp(-abs(rp.y) * 26.0) * exp(-abs(rp.x) * 4.2);
+      float rayY = exp(-abs(rp.x) * 26.0) * exp(-abs(rp.y) * 4.2);
+      float core = exp(-d * 10.5);
+      float halo = pow(max(0.0, 1.0 - d * 2.0), 3.4) * 0.35;
+      float glint = 0.68 + 0.32 * sin(uTime * 13.0 + vPhase);
+      shape = (core * 1.15 + (rayX + rayY) * 0.95 + halo) * glint;
+      col = mix(col, ivory * 1.12, 0.48);
+    } else {
+      // Micro-polvere setosa oro-champagne
+      float core = exp(-d * 9.0);
+      float mist = pow(max(0.0, 1.0 - d * 2.0), 2.5) * 0.52;
+      shape = core * 0.82 + mist;
+    }
+
+    gl_FragColor = vec4(col, shape * vAlpha);
   }
 `;
 
 function MagicStardustTrail({ active }: { active: boolean }) {
-  const count = 150;
+  const count = 280;
   const { camera, gl } = useThree();
   const lightRef = useRef<THREE.PointLight>(null);
 
-  const { geo, positions, alphas, sizes, velocities, lives, uniforms } = useMemo(() => {
+  const { geo, positions, alphas, sizes, lives, kinds, phases, velocities, uniforms } = useMemo(() => {
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
     const alp = new Float32Array(count);
     const sz = new Float32Array(count);
-    const vel = new Float32Array(count * 3);
     const lv = new Float32Array(count);
+    const kd = new Float32Array(count);
+    const ph = new Float32Array(count);
+    const vel = new Float32Array(count * 3);
 
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
     g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+    g.setAttribute("aLife", new THREE.BufferAttribute(lv, 1));
+    g.setAttribute("aKind", new THREE.BufferAttribute(kd, 1));
+    g.setAttribute("aPhase", new THREE.BufferAttribute(ph, 1));
 
     return {
       geo: g,
       positions: pos,
       alphas: alp,
       sizes: sz,
-      velocities: vel,
       lives: lv,
+      kinds: kd,
+      phases: ph,
+      velocities: vel,
       uniforms: {
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        uTime: { value: 0 },
       },
     };
   }, []);
 
   const cursorIdx = useRef(0);
   const lastMoveTime = useRef(0);
+  const hasPrevPoint = useRef(false);
+  const prevWorldPoint = useRef(new THREE.Vector3());
   const lastWorldPoint = useRef(new THREE.Vector3(0, 0, 2));
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const ndc = useMemo(() => new THREE.Vector2(), []);
@@ -3151,11 +3206,39 @@ function MagicStardustTrail({ active }: { active: boolean }) {
   const planeNormal = useMemo(() => new THREE.Vector3(), []);
   const planePoint = useMemo(() => new THREE.Vector3(), []);
   const hitPoint = useMemo(() => new THREE.Vector3(), []);
+  const interpPoint = useMemo(() => new THREE.Vector3(), []);
 
   useEffect(() => {
     const domEl = gl.domElement;
-    const onPointerMove = (e: PointerEvent) => {
-      if (!active) return;
+
+    const spawnParticle = (
+      x: number,
+      y: number,
+      z: number,
+      vx: number,
+      vy: number,
+      vz: number,
+      isDiamond: boolean,
+      sizeScale = 1
+    ) => {
+      const i = cursorIdx.current % count;
+      cursorIdx.current++;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+
+      velocities[i * 3] = vx;
+      velocities[i * 3 + 1] = vy;
+      velocities[i * 3 + 2] = vz;
+
+      lives[i] = 1.0;
+      alphas[i] = isDiamond ? 0.96 : 0.78;
+      kinds[i] = isDiamond ? 1.0 : 0.0;
+      phases[i] = Math.random() * Math.PI * 2;
+      sizes[i] = (isDiamond ? 1.25 + Math.random() * 0.95 : 0.45 + Math.random() * 0.58) * sizeScale;
+    };
+
+    const projectPointer = (e: PointerEvent): boolean => {
       const rect = domEl.getBoundingClientRect();
       ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -3166,59 +3249,156 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
 
       raycaster.setFromCamera(ndc, camera);
-      if (raycaster.ray.intersectPlane(plane, hitPoint)) {
-        lastWorldPoint.current.copy(hitPoint);
-        lastMoveTime.current = performance.now();
+      return Boolean(raycaster.ray.intersectPlane(plane, hitPoint));
+    };
 
-        for (let k = 0; k < 3; k++) {
-          const i = cursorIdx.current % count;
-          cursorIdx.current++;
-          positions[i * 3] = hitPoint.x + (Math.random() - 0.5) * 0.09;
-          positions[i * 3 + 1] = hitPoint.y + (Math.random() - 0.5) * 0.09;
-          positions[i * 3 + 2] = hitPoint.z + (Math.random() - 0.5) * 0.09;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!active || !projectPointer(e)) return;
+      prevWorldPoint.current.copy(hitPoint);
+      lastWorldPoint.current.copy(hitPoint);
+      hasPrevPoint.current = true;
+      lastMoveTime.current = performance.now();
 
-          velocities[i * 3] = (Math.random() - 0.5) * 0.25;
-          velocities[i * 3 + 1] = 0.06 + Math.random() * 0.14;
-          velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.25;
-
-          lives[i] = 1.0;
-          alphas[i] = 0.95;
-          sizes[i] = 0.85 + Math.random() * 0.8;
-        }
+      // Micro-fioritura radiale al tocco (scintille diamante + polvere seta)
+      for (let k = 0; k < 14; k++) {
+        const theta = (k / 14) * Math.PI * 2 + Math.random() * 0.35;
+        const speed = 0.24 + Math.random() * 0.34;
+        const isDiamond = k % 3 === 0;
+        spawnParticle(
+          hitPoint.x + (Math.random() - 0.5) * 0.03,
+          hitPoint.y + (Math.random() - 0.5) * 0.03,
+          hitPoint.z + (Math.random() - 0.5) * 0.03,
+          Math.cos(theta) * speed,
+          Math.sin(theta) * speed * 0.85 + 0.08,
+          (Math.random() - 0.5) * 0.18,
+          isDiamond,
+          isDiamond ? 1.12 : 0.95
+        );
       }
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      if (!active || !projectPointer(e)) return;
+      const now = performance.now();
+      const stale = !hasPrevPoint.current || now - lastMoveTime.current > 140;
+
+      if (stale) {
+        prevWorldPoint.current.copy(hitPoint);
+      }
+
+      const dist = prevWorldPoint.current.distanceTo(hitPoint);
+      const steps = Math.max(1, Math.min(8, Math.ceil(dist / 0.065)));
+
+      for (let s = 1; s <= steps; s++) {
+        const f = s / steps;
+        interpPoint.lerpVectors(prevWorldPoint.current, hitPoint, f);
+        const dirX = (hitPoint.x - prevWorldPoint.current.x) * 0.35;
+        const dirY = (hitPoint.y - prevWorldPoint.current.y) * 0.35;
+
+        // Polvere setosa continua lungo la traiettoria
+        spawnParticle(
+          interpPoint.x + (Math.random() - 0.5) * 0.055,
+          interpPoint.y + (Math.random() - 0.5) * 0.055,
+          interpPoint.z + (Math.random() - 0.5) * 0.055,
+          dirX * 0.25 + (Math.random() - 0.5) * 0.14,
+          dirY * 0.25 + 0.05 + Math.random() * 0.1,
+          (Math.random() - 0.5) * 0.14,
+          false
+        );
+
+        // Scintille diamante a 4 punte distribuite con eleganza
+        if (Math.random() < 0.34) {
+          spawnParticle(
+            interpPoint.x + (Math.random() - 0.5) * 0.09,
+            interpPoint.y + (Math.random() - 0.5) * 0.09,
+            interpPoint.z + (Math.random() - 0.5) * 0.06,
+            (Math.random() - 0.5) * 0.18,
+            0.08 + Math.random() * 0.12,
+            (Math.random() - 0.5) * 0.16,
+            true
+          );
+        }
+      }
+
+      prevWorldPoint.current.copy(hitPoint);
+      lastWorldPoint.current.copy(hitPoint);
+      hasPrevPoint.current = true;
+      lastMoveTime.current = now;
+    };
+
+    const onPointerLeave = () => {
+      hasPrevPoint.current = false;
+    };
+
+    domEl.addEventListener("pointerdown", onPointerDown, { passive: true });
     domEl.addEventListener("pointermove", onPointerMove, { passive: true });
-    return () => domEl.removeEventListener("pointermove", onPointerMove);
-  }, [active, camera, gl, hitPoint, lives, ndc, plane, planeNormal, planePoint, positions, raycaster, sizes, velocities, alphas]);
+    domEl.addEventListener("pointerup", onPointerLeave, { passive: true });
+    domEl.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    return () => {
+      domEl.removeEventListener("pointerdown", onPointerDown);
+      domEl.removeEventListener("pointermove", onPointerMove);
+      domEl.removeEventListener("pointerup", onPointerLeave);
+      domEl.removeEventListener("pointerleave", onPointerLeave);
+    };
+  }, [
+    active,
+    alphas,
+    camera,
+    gl,
+    hitPoint,
+    interpPoint,
+    kinds,
+    lives,
+    ndc,
+    phases,
+    plane,
+    planeNormal,
+    planePoint,
+    positions,
+    raycaster,
+    sizes,
+    velocities,
+  ]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    uniforms.uTime.value = t;
+    const drag = Math.exp(-dt * 2.3);
 
     for (let i = 0; i < count; i++) {
       if (lives[i] <= 0) {
         alphas[i] = 0;
         continue;
       }
-      lives[i] -= dt * 0.78;
-      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 3 + i) * 0.002;
+      const decay = kinds[i] > 0.5 ? 0.68 : 0.82;
+      lives[i] = Math.max(0, lives[i] - dt * decay);
+
+      velocities[i * 3] *= drag;
+      velocities[i * 3 + 1] = velocities[i * 3 + 1] * drag - dt * 0.085;
+      velocities[i * 3 + 2] *= drag;
+
+      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 2.6 + phases[i]) * 0.0014;
       positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
-      positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
-      velocities[i * 3 + 1] -= dt * 0.26;
-      alphas[i] = Math.max(0, lives[i] * 0.9);
+      positions[i * 3 + 2] += velocities[i * 3 + 2] * dt + Math.cos(t * 2.1 + phases[i]) * 0.0012;
+
+      const fade = Math.pow(lives[i], 1.35);
+      alphas[i] = fade * (kinds[i] > 0.5 ? 0.95 : 0.72);
     }
 
     geo.attributes.position.needsUpdate = true;
     geo.attributes.aAlpha.needsUpdate = true;
     geo.attributes.aSize.needsUpdate = true;
+    geo.attributes.aLife.needsUpdate = true;
+    geo.attributes.aKind.needsUpdate = true;
+    geo.attributes.aPhase.needsUpdate = true;
 
     if (lightRef.current) {
-      const recentlyMoved = active && performance.now() - lastMoveTime.current < 260;
-      lightRef.current.position.lerp(lastWorldPoint.current, damp(15, delta));
+      const recentlyMoved = active && performance.now() - lastMoveTime.current < 280;
+      lightRef.current.position.lerp(lastWorldPoint.current, damp(16, delta));
       lightRef.current.intensity = THREE.MathUtils.lerp(
         lightRef.current.intensity,
-        recentlyMoved ? 1.35 : 0,
+        recentlyMoved ? 1.55 : 0,
         damp(9, delta)
       );
     }
@@ -3226,7 +3406,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 
   return (
     <group>
-      <pointLight ref={lightRef} color="#ffd982" distance={2.3} decay={2} intensity={0} />
+      <pointLight ref={lightRef} color="#ffe4a3" distance={2.6} decay={2} intensity={0} />
       <points geometry={geo} frustumCulled={false}>
         <shaderMaterial
           vertexShader={TRAIL_VERTEX}
