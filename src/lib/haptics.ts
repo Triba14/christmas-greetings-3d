@@ -67,6 +67,24 @@ export const haptics = {
     triggerIosTapticTick();
   },
 
+  /** Crescendo tattile quando tieni premuto sul sigillo in ceralacca */
+  sealHoldStep(progress: number) {
+    const ms = 12 + Math.round(progress * 16);
+    if (canVibrate()) {
+      navigator.vibrate(ms);
+    }
+    triggerIosTapticTick();
+  },
+
+  /** Micro-scatti tattili da carta cotone mentre sfili/scorri la busta verso l'alto */
+  envelopeSlideStep(progress: number) {
+    const ms = 10 + Math.round(progress * 12);
+    if (canVibrate()) {
+      navigator.vibrate(ms);
+    }
+    triggerIosTapticTick();
+  },
+
   /**
    * Pattern ritmico in crescendo di 18 impulsi accelerati lungo i ~2.0s della spirale,
    * culminante nell'impulso finale da 55ms all'accensione della Stella di Betlemme.
@@ -81,9 +99,33 @@ export const haptics = {
     triggerIosTapticTick();
   },
 
+  /**
+   * Coreografia aptica completa (~1.2s) sincronizzata con rottura ceralacca,
+   * apertura lembo e sfilamento della lettera in carta cotone dalla busta.
+   */
   sealBreak() {
     if (canVibrate()) {
-      navigator.vibrate([18, 24, 16]);
+      navigator.vibrate([
+        // 1. Rottura sigillo in ceralacca
+        32, 24, 48,
+        // 2. Sfilamento morbido della carta cotone dalla tasca
+        150, 14, 46, 15, 44, 16, 42, 18, 40, 20,
+        // 3. Assestamento finale del biglietto in primo piano
+        155, 24, 34, 16,
+      ]);
+    }
+    triggerIosTapticTick();
+  },
+
+  /** Tocco tattile morbido per le fasi chiave dello sfilamento su iOS */
+  iosMilestoneTick() {
+    triggerIosTapticTick();
+  },
+
+  /** Feedback tattile quando si gira il biglietto fronte/retro (P.S.) */
+  cardFlip() {
+    if (canVibrate()) {
+      navigator.vibrate([14, 22, 18]);
     }
     triggerIosTapticTick();
   },

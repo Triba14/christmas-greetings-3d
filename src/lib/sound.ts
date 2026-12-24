@@ -328,20 +328,52 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+
+    // Nota cristallina leggera
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-
     osc.type = "sine";
-    osc.frequency.setValueAtTime(440 + progress * 220, now);
-
+    osc.frequency.setValueAtTime(440 + progress * 240, now);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.02, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-
+    gain.gain.exponentialRampToValueAtTime(0.022, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.13);
+    osc.stop(now + 0.12);
+
+    // Micro-impulso sub-armonico tattile (74 -> 118 Hz) percepibile in mano anche su iPhone
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(74 + progress * 44, now);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.05, now + 0.01);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.075);
+  }
+
+  public playEnvelopeSlidePulse(intensity = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Morbida risonanza tattile a bassa frequenza durante lo sfilamento della lettera
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(92, now);
+    sub.frequency.exponentialRampToValueAtTime(58, now + 0.11);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.065 * intensity, now + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.13);
   }
 
   public playWarmCelestaChord() {

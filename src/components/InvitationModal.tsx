@@ -66,8 +66,10 @@ export function InvitationModal({
   const isSwiping = useRef(false);
   const openedTriggered = useRef(false);
   const lastTickBucket = useRef(-1);
+  const lastSwipeBucket = useRef(0);
   const startFlapAngleRef = useRef(0);
   const rustle2Played = useRef(false);
+  const settleHapticPlayed = useRef(false);
   const masterAnimRef = useRef<ReturnType<typeof animate> | null>(null);
 
   // MotionValues puri per gesture e timeline unica 0 -> 1
@@ -145,9 +147,17 @@ export function InvitationModal({
     if (t >= 0.22 && !rustle2Played.current) {
       rustle2Played.current = true;
       soundEngine.playPaperRustle(0.35, 0.075);
+      soundEngine.playEnvelopeSlidePulse(0.9);
+      haptics.iosMilestoneTick();
     }
     if (t >= 0.56 && !cardAboveEnvelope) {
       setCardAboveEnvelope(true);
+      soundEngine.playEnvelopeSlidePulse(0.75);
+      haptics.iosMilestoneTick();
+    }
+    if (t >= 0.9 && !settleHapticPlayed.current) {
+      settleHapticPlayed.current = true;
+      haptics.iosMilestoneTick();
     }
     if (t >= 0.999 && !isReading) {
       setIsReading(true);
@@ -183,6 +193,7 @@ export function InvitationModal({
     onMarkOpened(card);
 
     haptics.sealBreak();
+    soundEngine.playEnvelopeSlidePulse(1.1);
     soundEngine.playWarmCelestaChord();
     soundEngine.playPaperRustle(0.24, 0.07);
 
@@ -199,6 +210,7 @@ export function InvitationModal({
     return () => {
       if (rafId.current) cancelAnimationFrame(rafId.current);
       masterAnimRef.current?.stop();
+      haptics.stop();
     };
   }, []);
 
@@ -224,6 +236,7 @@ export function InvitationModal({
     activePointerId.current = null;
     isSwiping.current = false;
     lastTickBucket.current = -1;
+    lastSwipeBucket.current = 0;
     if (!openedTriggered.current) {
       setIsPressing(false);
       gestureProgress.set(0);
@@ -237,10 +250,10 @@ export function InvitationModal({
     const nextProgress = Math.min(1, elapsed / 540);
     gestureProgress.set(nextProgress);
 
-    const bucket = Math.floor(nextProgress * 4);
-    if (bucket > lastTickBucket.current && bucket >= 1 && bucket <= 3) {
+    const bucket = Math.floor(nextProgress * 6);
+    if (bucket > lastTickBucket.current && bucket >= 1 && bucket <= 5) {
       lastTickBucket.current = bucket;
-      haptics.tick(10);
+      haptics.sealHoldStep(nextProgress);
       soundEngine.playSealProgressTick(nextProgress);
     }
 
@@ -260,6 +273,7 @@ export function InvitationModal({
     holdStart.current = performance.now();
     isSwiping.current = false;
     lastTickBucket.current = -1;
+    lastSwipeBucket.current = 0;
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -269,8 +283,11 @@ export function InvitationModal({
 
     const target = e.target as HTMLElement;
     if (target.closest("[data-wax-seal]")) {
+      haptics.tick(12);
       setIsPressing(true);
       rafId.current = requestAnimationFrame(stepHold);
+    } else {
+      haptics.tick(8);
     }
   };
 
@@ -285,12 +302,21 @@ export function InvitationModal({
 
     if (e.pointerId !== activePointerId.current || openedTriggered.current) return;
     const dy = startY.current - e.clientY;
-    if (dy > 12) {
+    if (dy > 10) {
       isSwiping.current = true;
       setIsPressing(false);
       const p = Math.min(1, dy / 68);
       gestureProgress.set(p);
       dragFlapMV.set(p * 38);
+
+      const swipeBucket = Math.min(5, Math.floor(p * 6));
+      if (swipeBucket > lastSwipeBucket.current && p < 0.98) {
+        lastSwipeBucket.current = swipeBucket;
+        haptics.envelopeSlideStep(p);
+        soundEngine.playSealProgressTick(p * 0.85);
+      } else if (swipeBucket < lastSwipeBucket.current) {
+        lastSwipeBucket.current = swipeBucket;
+      }
 
       if (dy >= 68) {
         activePointerId.current = null;
@@ -318,6 +344,7 @@ export function InvitationModal({
 
   const handleToggleFlip = () => {
     if (!hasPs || !isReading) return;
+    haptics.cardFlip();
     soundEngine.playPaperRustle(0.2, 0.065);
     setIsFlipped((prev) => !prev);
   };
