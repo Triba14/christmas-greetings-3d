@@ -433,6 +433,56 @@ class SoundEngine {
     sub.stop(now + 0.075);
   }
 
+  public playWaxCrackSnap() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const duration = 0.068;
+    const sampleCount = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    for (let i = 0; i < sampleCount; i++) {
+      const tNorm = i / sampleCount;
+      const primary = Math.exp(-tNorm * 22);
+      const secondary = tNorm >= 0.34 ? Math.exp(-(tNorm - 0.34) * 30) * 0.68 : 0;
+      data[i] = (Math.random() * 2 - 1) * (primary + secondary);
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(2350, now);
+    filter.Q.setValueAtTime(2.2, now);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.082, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = "triangle";
+    bodyOsc.frequency.setValueAtTime(880, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(290, now + 0.04);
+
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.04, now + 0.003);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.044);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.048);
+  }
+
   public playEnvelopeSlidePulse(intensity = 1) {
     const ctx = this.ensureContext();
     if (!ctx) return;

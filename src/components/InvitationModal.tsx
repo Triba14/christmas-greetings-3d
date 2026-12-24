@@ -39,6 +39,17 @@ const SEAL_GRADIENTS: Record<ColoreSigillo, string> = {
 const GOLD_LINING_GRADIENT =
   "linear-gradient(135deg, #ebd08d 0%, #c79c49 48%, #f3dca2 100%)";
 
+function CardCornerFlourishes() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none">
+      <span className="absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t border-l border-[#c59b45]/75" />
+      <span className="absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t border-r border-[#c59b45]/75" />
+      <span className="absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b border-l border-[#c59b45]/75" />
+      <span className="absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b border-r border-[#c59b45]/75" />
+    </div>
+  );
+}
+
 /** Curva quintica C²: velocità e accelerazione nulle agli estremi, zero strappi */
 function smootherstep(t: number, edge0: number, edge1: number): number {
   const u = Math.max(0, Math.min(1, (t - edge0) / (edge1 - edge0)));
@@ -126,6 +137,7 @@ export function InvitationModal({
   const gestureProgress = useMotionValue(0);
   const ringDashOffset = useTransform(gestureProgress, [0, 1], [RING_CIRCUMFERENCE, 0]);
   const pullY = useMotionValue(0);
+  const introT = useMotionValue(prefersReducedMotion ? 1 : 0);
 
   const openT = useMotionValue(0);
 
@@ -137,34 +149,86 @@ export function InvitationModal({
 
   const sheenOffsetX = useTransform(rotateY, [-6, 6], [-48, 48]);
   const sheenOffsetY = useTransform(rotateX, [-6, 6], [48, -48]);
+  const cardSheenY = useTransform(
+    [sheenOffsetY, openT],
+    ([sy, t]) =>
+      Number(sy) +
+      92 * Math.sin(smootherstep(Number(t), 0.18, 0.96) * Math.PI) -
+      24 * (1 - smootherstep(Number(t), 0.18, 0.96))
+  );
 
-  // Trasformazioni 100% GPU della Busta (lockstep sub-pixel)
+  // Trasformazioni 100% GPU della Busta (lockstep sub-pixel + arrivo 3D + rinculo fisico)
   const envY = useTransform(
     openT,
     (t) => 82 * smootherstep(t, 0.16, 0.56) + 170 * smootherstep(t, 0.48, 0.9)
   );
-  const envYCombined = useTransform([envY, pullY], ([ey, py]) => Number(ey) + Number(py));
+  const envYCombined = useTransform(
+    [envY, pullY, introT],
+    ([ey, py, it]) => Number(ey) + Number(py) + (1 - Number(it)) * 24
+  );
   const envScale = useTransform(openT, (t) => 1 - 0.1 * smootherstep(t, 0.18, 0.9));
+  const envScaleCombined = useTransform(
+    [envScale, introT],
+    ([es, it]) => Number(es) * (0.89 + 0.11 * Number(it))
+  );
+  const envRotateX = useTransform(
+    [rotateX, introT, gestureProgress, openT],
+    ([rx, it, gp, t]) => {
+      const tv = Number(t);
+      const arrival = (1 - Number(it)) * 7.5;
+      const charge = Number(gp) * 3.4 * (1 - smootherstep(tv, 0, 0.16));
+      const recoil = 11.5 * smootherstep(tv, 0.14, 0.84);
+      return Number(rx) + arrival + charge + recoil;
+    }
+  );
   const envOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.54, 0.88));
   const chromeOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.18));
 
-  // Lembo 3D a doppia faccia: resta sigillato fino alla rottura della ceralacca, poi ruota 0° -> 180°
-  const flapRotateX = useTransform(openT, (t) => 180 * smootherstep(t, 0.01, 0.4));
+  // Lembo 3D a doppia faccia: scatto rapido di rilascio ceralacca + riflesso oro 24k
+  const flapRotateX = useTransform(openT, (t) => {
+    const u = Math.max(0, Math.min(1, (t - 0.015) / 0.365));
+    return 180 * (1 - Math.pow(1 - u, 2.75));
+  });
   const flapZ = useTransform(flapRotateX, (deg) => (deg >= 90 ? 15 : 35));
+  const flapOuterShade = useTransform(flapRotateX, [0, 90], [0, 0.22]);
+  const flapGoldGleam = useTransform(flapRotateX, [90, 134, 180], [0.45, 0.85, 0.06]);
+  const throatGlowOpacity = useTransform(
+    openT,
+    (t) => smootherstep(t, 0.015, 0.2) * (1 - smootherstep(t, 0.44, 0.76))
+  );
 
-  // Sigillo
-  const sealScale = useTransform(openT, (t) => 1 + 0.14 * smootherstep(t, 0.0, 0.18));
-  const sealOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.18));
+  // Sigillo: fessura luminosa crescente in tensione
+  const crackOpacity = useTransform(gestureProgress, [0.1, 0.95], [0, 0.95]);
+  const crackLength = useTransform(gestureProgress, [0.08, 0.95], [0, 1]);
 
-  // Unico vero Biglietto su curva di Bézier quadratica continua C²
+  // Unico vero Biglietto su curva di Bézier quadratica continua C² + arco 3D di estrazione
   const cardZ = useTransform(openT, (t) => (t >= 0.56 ? 45 : 20));
   const cardY = useTransform(openT, (t) => {
     const u = smootherstep(t, 0.16, 0.98);
     const oneMinusU = 1 - u;
     return 142 * oneMinusU * oneMinusU - 430 * u * oneMinusU;
   });
-  const cardYCombined = useTransform([cardY, pullY], ([cy, py]) => Number(cy) + Number(py));
+  const cardYCombined = useTransform([cardY, pullY, introT], ([cy, py, it]) => {
+    const f = 0.89 + 0.11 * Number(it);
+    return Number(cy) * f + Number(py) + (1 - Number(it)) * 24;
+  });
   const cardScale = useTransform(openT, (t) => 0.74 + 0.26 * smootherstep(t, 0.22, 0.98));
+  const cardScaleCombined = useTransform(
+    [cardScale, introT],
+    ([cs, it]) => Number(cs) * (0.89 + 0.11 * Number(it))
+  );
+  const cardRotateX = useTransform(
+    [rotateX, introT, gestureProgress, openT],
+    ([rx, it, gp, t]) => {
+      const tv = Number(t);
+      const arrival = (1 - Number(it)) * 7.5;
+      const charge = Number(gp) * 3.4 * (1 - smootherstep(tv, 0, 0.16));
+      const extractArc =
+        5.5 * smootherstep(tv, 0.04, 0.24) * (1 - smootherstep(tv, 0.24, 0.5)) -
+        5.2 * Math.sin(smootherstep(tv, 0.3, 0.98) * Math.PI);
+      return Number(rx) + arrival + charge + extractArc;
+    }
+  );
   const cardClip = useTransform(openT, (t) => {
     if (t >= 0.78) return "none";
     const topPct = 14 * (1 - smootherstep(t, 0.08, 0.28));
@@ -228,6 +292,7 @@ export function InvitationModal({
     setHasOpened(true);
 
     haptics.sealBreak();
+    soundEngine.playWaxCrackSnap();
     soundEngine.playEnvelopeSlidePulse(1.1);
     soundEngine.playWarmCelestaChord();
     soundEngine.playPaperRustle(0.24, 0.07);
@@ -239,7 +304,7 @@ export function InvitationModal({
     });
 
     masterAnimRef.current = animate(openT, 1, {
-      duration: prefersReducedMotion ? 0.9 : 1.52,
+      duration: prefersReducedMotion ? 0.9 : 1.58,
       ease: "linear",
       onComplete: () => {
         setIsReading(true);
@@ -253,7 +318,11 @@ export function InvitationModal({
 
   useEffect(() => {
     ensurePaperGrainBitmap();
+    const introAnim = prefersReducedMotion
+      ? null
+      : animate(introT, 1, { duration: 0.48, ease: [0.22, 1, 0.36, 1] });
     return () => {
+      introAnim?.stop();
       if (rafId.current) cancelAnimationFrame(rafId.current);
       masterAnimRef.current?.stop();
       progressDecayAnimRef.current?.stop();
@@ -264,7 +333,7 @@ export function InvitationModal({
       }
       haptics.stop();
     };
-  }, [card, onMarkOpened]);
+  }, [card, introT, onMarkOpened, prefersReducedMotion]);
 
   // Giroscopio in modalità lettura
   useEffect(() => {
@@ -516,10 +585,11 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
+            transformPerspective: 1200,
             y: envYCombined,
-            scale: envScale,
+            scale: envScaleCombined,
             opacity: envOpacity,
-            rotateX,
+            rotateX: envRotateX,
             rotateY,
             willChange: "transform, opacity",
           }}
@@ -535,6 +605,15 @@ export function InvitationModal({
               style={{
                 background:
                   "radial-gradient(ellipse at 50% 0%, rgba(255,250,232,0.35), rgba(85,58,15,0.22) 85%)",
+              }}
+            />
+            <motion.div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                opacity: throatGlowOpacity,
+                background:
+                  "radial-gradient(ellipse at 50% 34%, rgba(255,241,196,0.78) 0%, rgba(226,184,96,0.28) 48%, transparent 78%)",
               }}
             />
             <div
@@ -563,14 +642,14 @@ export function InvitationModal({
           onPointerLeave={handlePointerLeave}
           style={{
             y: cardYCombined,
-            scale: cardScale,
+            scale: cardScaleCombined,
             clipPath: isReading ? undefined : cardClip,
             willChange: "transform",
           }}
           className="w-full perspective-1400 touch-manipulation"
         >
           <motion.div
-            style={isReading ? { rotateX, rotateY } : undefined}
+            style={{ rotateX: cardRotateX, rotateY }}
             className="w-full preserve-3d"
           >
             <motion.article
@@ -590,7 +669,7 @@ export function InvitationModal({
                   className="absolute -inset-24 pointer-events-none z-1"
                   style={{
                     x: sheenOffsetX,
-                    y: sheenOffsetY,
+                    y: cardSheenY,
                     background:
                       "radial-gradient(circle, rgba(255,244,214,0.34) 0%, rgba(201,164,92,0.08) 42%, transparent 70%)",
                   }}
@@ -598,8 +677,9 @@ export function InvitationModal({
 
                 <div className="relative z-2 w-full border border-[#c9a45c]/65 px-4 sm:px-7 pt-5 sm:pt-6 pb-10 sm:pb-11 flex flex-col items-center text-center">
                   <div className="absolute inset-[5px] border border-[#c9a45c]/28 pointer-events-none" />
+                  <CardCornerFlourishes />
 
-                  <div className="w-7 h-7 text-[#967231] mb-2 opacity-90">
+                  <div className="w-7 h-7 text-[#967231] mb-2 opacity-90 drop-shadow-[0_1px_0_rgba(255,255,255,0.8)]">
                     <OrnamentIcon symbol={card.simbolo} className="w-full h-full" />
                   </div>
 
@@ -607,7 +687,7 @@ export function InvitationModal({
                     {dateLabel}
                   </p>
 
-                  <h2 className="font-serif-luxury italic font-medium text-[clamp(1.42rem,4.6vw,1.8rem)] text-[#241d18] mb-3">
+                  <h2 className="font-serif-luxury italic font-medium text-[clamp(1.42rem,4.6vw,1.8rem)] text-[#241d18] letterpress-ink mb-3">
                     {card.saluto || `Per ${card.nome},`}
                   </h2>
 
@@ -628,6 +708,7 @@ export function InvitationModal({
                     className="mt-auto w-full flex flex-col items-center pt-1"
                   >
                     <motion.div
+                      style={{ willChange: "clip-path" }}
                       initial={{ clipPath: "inset(-18% 100% -28% 0)" }}
                       animate={
                         isReading
@@ -636,7 +717,7 @@ export function InvitationModal({
                       }
                       transition={{ duration: 1.15, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <span className="inline-block font-script-luxury text-[clamp(1.75rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2 py-1">
+                      <span className="inline-block font-script-luxury text-[clamp(1.75rem,5.5vw,2.2rem)] text-[#241d18] letterpress-ink leading-tight px-2 py-1">
                         {signature}
                       </span>
                     </motion.div>
@@ -688,8 +769,9 @@ export function InvitationModal({
 
                   <div className="relative z-2 w-full border border-[#c9a45c]/65 px-5 sm:px-6 py-7 sm:py-8 flex flex-col items-center justify-center text-center">
                     <div className="absolute inset-[5px] border border-[#c9a45c]/28 pointer-events-none" />
+                    <CardCornerFlourishes />
 
-                    <div className="w-6 h-6 text-[#967231] mb-2 opacity-90">
+                    <div className="w-6 h-6 text-[#967231] mb-2 opacity-90 drop-shadow-[0_1px_0_rgba(255,255,255,0.8)]">
                       <OrnamentIcon symbol="stella" className="w-full h-full" />
                     </div>
 
@@ -767,10 +849,11 @@ export function InvitationModal({
           }}
           onPointerLeave={handlePointerLeave}
           style={{
+            transformPerspective: 1200,
             y: envYCombined,
-            scale: envScale,
+            scale: envScaleCombined,
             opacity: envOpacity,
-            rotateX,
+            rotateX: envRotateX,
             rotateY,
             willChange: "transform, opacity",
           }}
@@ -804,9 +887,33 @@ export function InvitationModal({
               style={{
                 background: "linear-gradient(180deg, #fcf8f0 0%, #efe2cc 100%)",
                 clipPath: "polygon(0 100%, 50% 44%, 100% 100%)",
-                filter: "drop-shadow(0 -2px 6px rgba(0,0,0,0.09))",
               }}
             />
+            <svg
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full pointer-events-none"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              <path
+                d="M 0 0 L 50 45 L 100 0"
+                fill="none"
+                stroke="rgba(145,112,58,0.22)"
+                strokeWidth="0.6"
+              />
+              <path
+                d="M 0 100 L 50 44 L 100 100"
+                fill="none"
+                stroke="rgba(145,112,58,0.28)"
+                strokeWidth="0.8"
+              />
+              <path
+                d="M 0 100.7 L 50 44.7 L 100 100.7"
+                fill="none"
+                stroke="rgba(255,252,245,0.75)"
+                strokeWidth="0.6"
+              />
+            </svg>
             <div className="absolute inset-[6px] border-b border-x border-[#c9a45c]/30 rounded-b-[4px]" />
             <motion.div
               className="absolute -inset-24 opacity-60 pointer-events-none"
@@ -822,7 +929,7 @@ export function InvitationModal({
               <span className="font-sans-luxury text-[9.5px] tracking-[0.28em] uppercase text-[#7a6b5d]">
                 Per
               </span>
-              <span className="font-script-luxury text-[clamp(1.78rem,5.8vw,2.3rem)] text-[#241d18] leading-[1.05] whitespace-nowrap">
+              <span className="font-script-luxury text-[clamp(1.78rem,5.8vw,2.3rem)] text-[#241d18] letterpress-ink leading-[1.05] whitespace-nowrap">
                 {card.nome}
               </span>
             </div>
@@ -844,10 +951,11 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
+            transformPerspective: 1200,
             y: envYCombined,
-            scale: envScale,
+            scale: envScaleCombined,
             opacity: envOpacity,
-            rotateX,
+            rotateX: envRotateX,
             rotateY,
             zIndex: flapZ,
             willChange: "transform, opacity",
@@ -875,9 +983,14 @@ export function InvitationModal({
                   className="w-full h-full border-b border-[#c9a45c]/35"
                   style={{ clipPath: "polygon(3% 0, 97% 0, 50% 93%)" }}
                 />
+                <motion.div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-[#2a1c0d] pointer-events-none"
+                  style={{ opacity: flapOuterShade }}
+                />
               </div>
 
-              {/* Faccia interna: Foglia d'oro 24k */}
+              {/* Faccia interna: Foglia d'oro 24k con riflesso speculare */}
               <div
                 className="absolute inset-0 backface-hidden"
                 style={{
@@ -885,7 +998,17 @@ export function InvitationModal({
                   background: GOLD_LINING_GRADIENT,
                   clipPath: "polygon(0 0, 100% 0, 50% 100%)",
                 }}
-              />
+              >
+                <motion.div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    opacity: flapGoldGleam,
+                    background:
+                      "linear-gradient(125deg, transparent 16%, rgba(255,252,235,0.82) 48%, transparent 80%)",
+                  }}
+                />
+              </div>
             </motion.div>
           </div>
         </motion.div>
@@ -897,114 +1020,230 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
+            transformPerspective: 1200,
             y: envYCombined,
-            scale: envScale,
+            scale: envScaleCombined,
             opacity: envOpacity,
-            rotateX,
+            rotateX: envRotateX,
             rotateY,
             willChange: "transform, opacity",
           }}
           className="fixed inset-0 m-auto w-[min(90vw,380px)] h-[min(62vw,256px)] z-40 pointer-events-none"
         >
-          <motion.button
-            type="button"
-            data-wax-seal
-            aria-label="Tieni premuto o scorri verso l'alto per aprire il sigillo"
-            onPointerDown={handleEnvelopePointerDown}
-            onPointerMove={handleEnvelopePointerMove}
-            onPointerUp={handleEnvelopePointerUp}
-            onPointerCancel={(e) => {
-              if (e.pointerId === activePointerId.current) cancelInteraction();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                soundEngine.unlockFromUserGesture();
-                triggerOpen();
-              }
-            }}
-            style={{ scale: sealScale, opacity: sealOpacity }}
-            className={`absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-[78px] h-[78px] grid place-items-center touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0d797] rounded-full ${
-              hasOpened ? "pointer-events-none" : "pointer-events-auto cursor-pointer"
-            }`}
-          >
-            <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
-              <circle cx="50" cy="50" r="44" fill="none" stroke="rgba(240,215,151,0.22)" strokeWidth="2.2" />
-              <motion.circle
-                cx="50"
-                cy="50"
-                r="44"
-                fill="none"
-                stroke="rgba(240,215,151,0.28)"
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={RING_CIRCUMFERENCE}
-                style={{ strokeDashoffset: ringDashOffset }}
-              />
-              <motion.circle
-                cx="50"
-                cy="50"
-                r="44"
-                fill="none"
-                stroke="#f0d797"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-                strokeDasharray={RING_CIRCUMFERENCE}
-                style={{ strokeDashoffset: ringDashOffset }}
-              />
-            </svg>
-
-            <motion.span
-              animate={
-                isPressing
-                  ? {
-                      scale: 0.94,
-                      rotate: [0, -1.4, 1.4, -0.9, 0],
-                      transition: {
-                        scale: { duration: 0.14 },
-                        rotate: { repeat: Infinity, duration: 0.22 },
-                      },
-                    }
-                  : {
-                      scale: 1,
-                      rotate: 0,
-                      transition: { duration: 0.18 },
-                    }
-              }
-              className="relative w-[58px] h-[58px] grid place-items-center shadow-[0_8px_18px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.24),inset_0_-4px_8px_rgba(0,0,0,0.45)]"
-              style={{
-                background: sealColor,
-                borderRadius: "52% 48% 51% 49% / 49% 52% 48% 51%",
+          {!hasOpened && (
+            <button
+              type="button"
+              data-wax-seal
+              aria-label="Tieni premuto o scorri verso l'alto per aprire il sigillo"
+              onPointerDown={handleEnvelopePointerDown}
+              onPointerMove={handleEnvelopePointerMove}
+              onPointerUp={handleEnvelopePointerUp}
+              onPointerCancel={(e) => {
+                if (e.pointerId === activePointerId.current) cancelInteraction();
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  soundEngine.unlockFromUserGesture();
+                  triggerOpen();
+                }
+              }}
+              className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-[78px] h-[78px] grid place-items-center touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0d797] rounded-full pointer-events-auto cursor-pointer"
             >
-              <span className="absolute inset-[5px] rounded-full border border-[#fff0d2]/25 shadow-inner" />
-              <span className="relative font-serif-luxury text-[1.55rem] font-semibold text-[#fff2d6]/92 drop-shadow">
-                {(card.iniziale || card.nome.slice(0, 1)).toUpperCase()}
-              </span>
-            </motion.span>
-          </motion.button>
+              <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="44" fill="none" stroke="rgba(240,215,151,0.22)" strokeWidth="2.2" />
+                <motion.circle
+                  cx="50"
+                  cy="50"
+                  r="44"
+                  fill="none"
+                  stroke="rgba(240,215,151,0.28)"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  style={{ strokeDashoffset: ringDashOffset }}
+                />
+                <motion.circle
+                  cx="50"
+                  cy="50"
+                  r="44"
+                  fill="none"
+                  stroke="#f0d797"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  style={{ strokeDashoffset: ringDashOffset }}
+                />
+              </svg>
 
-          {/* 18 Scintille dorate allo schiudersi */}
-          {hasOpened && !prefersReducedMotion && (
-            <div className="absolute left-1/2 top-[44%] pointer-events-none">
-              {Array.from({ length: 18 }).map((_, idx) => {
-                const angle = (Math.PI * 2 * idx) / 18;
-                const dist = 42 + (idx % 3) * 20;
-                return (
-                  <motion.span
-                    key={idx}
-                    initial={{ x: 0, y: 0, scale: 1, opacity: 1 }}
-                    animate={{
-                      x: Math.cos(angle) * dist,
-                      y: Math.sin(angle) * dist,
-                      scale: 0.15,
-                      opacity: 0,
-                    }}
-                    transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute w-1.5 h-1.5 rounded-full bg-[#f0d797] shadow-[0_0_8px_rgba(240,215,151,0.95)]"
+              <motion.span
+                animate={
+                  isPressing
+                    ? {
+                        scale: 0.94,
+                        rotate: [0, -1.4, 1.4, -0.9, 0],
+                        transition: {
+                          scale: { duration: 0.14 },
+                          rotate: { repeat: Infinity, duration: 0.22 },
+                        },
+                      }
+                    : {
+                        scale: 1,
+                        rotate: 0,
+                        transition: { duration: 0.18 },
+                      }
+                }
+                className="relative w-[62px] h-[62px] grid place-items-center shadow-[0_10px_22px_rgba(0,0,0,0.52),inset_0_2px_3px_rgba(255,255,255,0.34),inset_0_-4px_8px_rgba(0,0,0,0.55)]"
+                style={{
+                  background: sealColor,
+                  borderRadius: "53% 47% 52% 48% / 48% 53% 47% 52%",
+                }}
+              >
+                <span className="absolute inset-[6px] rounded-full border border-[#fff2d6]/30 shadow-[inset_0_2px_5px_rgba(0,0,0,0.52),0_1px_0_rgba(255,245,220,0.25)]" />
+                <span className="absolute inset-[9px] rounded-full border border-[#ffeab8]/18" />
+                <span
+                  className="relative font-serif-luxury text-[1.58rem] font-semibold text-[#fff2d6]/95"
+                  style={{
+                    textShadow: "0 1px 2px rgba(0,0,0,0.68), 0 -0.5px 0 rgba(255,248,230,0.38)",
+                  }}
+                >
+                  {(card.iniziale || card.nome.slice(0, 1)).toUpperCase()}
+                </span>
+
+                {/* Fessura dorata crescente sotto tensione */}
+                <svg viewBox="0 0 62 62" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                  <motion.path
+                    d="M 34 3 L 28 22 L 36 39 L 26 59"
+                    fill="none"
+                    stroke="#fff0c4"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    style={{ opacity: crackOpacity, pathLength: crackLength }}
                   />
-                );
-              })}
+                </svg>
+              </motion.span>
+            </button>
+          )}
+
+          {/* Frattura fisica della ceralacca in due metà + frammenti + onda d'urto dorata */}
+          {hasOpened && (
+            <div className="absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-[62px] h-[62px] pointer-events-none">
+              {!prefersReducedMotion && (
+                <motion.div
+                  initial={{ scale: 0.58, opacity: 0.9 }}
+                  animate={{ scale: 2.35, opacity: 0 }}
+                  transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute -inset-2 rounded-full border border-[#f8e1a6]/80"
+                />
+              )}
+
+              {/* Metà sinistra */}
+              <motion.div
+                initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 }}
+                animate={{
+                  x: prefersReducedMotion ? -8 : -28,
+                  y: prefersReducedMotion ? 4 : 18,
+                  rotate: prefersReducedMotion ? -8 : -25,
+                  scale: 0.84,
+                  opacity: [1, 0.95, 0],
+                }}
+                transition={{ duration: 0.48, times: [0, 0.52, 1], ease: [0.18, 0.9, 0.3, 1] }}
+                className="absolute inset-0 grid place-items-center shadow-[0_10px_22px_rgba(0,0,0,0.52),inset_0_2px_3px_rgba(255,255,255,0.34),inset_0_-4px_8px_rgba(0,0,0,0.55)]"
+                style={{
+                  background: sealColor,
+                  borderRadius: "53% 47% 52% 48% / 48% 53% 47% 52%",
+                  clipPath: "polygon(0% 0%, 55% 0%, 45% 35%, 58% 63%, 42% 100%, 0% 100%)",
+                }}
+              >
+                <span className="absolute inset-[6px] rounded-full border border-[#fff2d6]/30 shadow-[inset_0_2px_5px_rgba(0,0,0,0.52),0_1px_0_rgba(255,245,220,0.25)]" />
+                <span
+                  className="relative font-serif-luxury text-[1.58rem] font-semibold text-[#fff2d6]/95"
+                  style={{
+                    textShadow: "0 1px 2px rgba(0,0,0,0.68), 0 -0.5px 0 rgba(255,248,230,0.38)",
+                  }}
+                >
+                  {(card.iniziale || card.nome.slice(0, 1)).toUpperCase()}
+                </span>
+              </motion.div>
+
+              {/* Metà destra */}
+              <motion.div
+                initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 }}
+                animate={{
+                  x: prefersReducedMotion ? 8 : 30,
+                  y: prefersReducedMotion ? 4 : 15,
+                  rotate: prefersReducedMotion ? 8 : 27,
+                  scale: 0.84,
+                  opacity: [1, 0.95, 0],
+                }}
+                transition={{ duration: 0.48, times: [0, 0.52, 1], ease: [0.18, 0.9, 0.3, 1] }}
+                className="absolute inset-0 grid place-items-center shadow-[0_10px_22px_rgba(0,0,0,0.52),inset_0_2px_3px_rgba(255,255,255,0.34),inset_0_-4px_8px_rgba(0,0,0,0.55)]"
+                style={{
+                  background: sealColor,
+                  borderRadius: "53% 47% 52% 48% / 48% 53% 47% 52%",
+                  clipPath: "polygon(55% 0%, 100% 0%, 100% 100%, 42% 100%, 58% 63%, 45% 35%)",
+                }}
+              >
+                <span className="absolute inset-[6px] rounded-full border border-[#fff2d6]/30 shadow-[inset_0_2px_5px_rgba(0,0,0,0.52),0_1px_0_rgba(255,245,220,0.25)]" />
+                <span
+                  className="relative font-serif-luxury text-[1.58rem] font-semibold text-[#fff2d6]/95"
+                  style={{
+                    textShadow: "0 1px 2px rgba(0,0,0,0.68), 0 -0.5px 0 rgba(255,248,230,0.38)",
+                  }}
+                >
+                  {(card.iniziale || card.nome.slice(0, 1)).toUpperCase()}
+                </span>
+              </motion.div>
+
+              {/* 6 Schegge di ceralacca + 14 Scintille dorate */}
+              {!prefersReducedMotion && (
+                <div className="absolute left-1/2 top-1/2 pointer-events-none">
+                  {Array.from({ length: 6 }).map((_, idx) => {
+                    const angle = (Math.PI * 2 * idx) / 6 + 0.35;
+                    const dist = 34 + (idx % 3) * 15;
+                    return (
+                      <motion.span
+                        key={`chip-${idx}`}
+                        initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 }}
+                        animate={{
+                          x: Math.cos(angle) * dist,
+                          y: Math.sin(angle) * dist + 12,
+                          rotate: idx % 2 === 0 ? 135 : -135,
+                          scale: 0.25,
+                          opacity: [1, 0.9, 0],
+                        }}
+                        transition={{ duration: 0.54, times: [0, 0.5, 1], ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute w-2 h-1.5"
+                        style={{
+                          background: sealColor,
+                          borderRadius: "58% 42% 60% 40%",
+                        }}
+                      />
+                    );
+                  })}
+                  {Array.from({ length: 14 }).map((_, idx) => {
+                    const angle = (Math.PI * 2 * idx) / 14 + (idx % 2) * 0.14;
+                    const dist = 38 + ((idx * 19) % 44);
+                    const dur = 0.48 + (idx % 4) * 0.06;
+                    return (
+                      <motion.span
+                        key={`spark-${idx}`}
+                        initial={{ x: 0, y: 0, scale: 1, opacity: 1 }}
+                        animate={{
+                          x: Math.cos(angle) * dist,
+                          y: Math.sin(angle) * dist,
+                          scale: 0.12,
+                          opacity: 0,
+                        }}
+                        transition={{ duration: dur, ease: [0.22, 1, 0.36, 1] }}
+                        className={`absolute rounded-full ${
+                          idx % 2 === 0 ? "w-1.5 h-1.5 bg-[#fff2c6]" : "w-1 h-1 bg-[#f0d797]"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </motion.div>

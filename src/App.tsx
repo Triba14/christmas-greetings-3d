@@ -439,6 +439,7 @@ export function App() {
   );
   const allOpened = cards.length > 0 && openedCount === cards.length;
   const isModalOpen = Boolean(activeCard);
+  const showLitHud = ignitionPhase === "lit" && !isModalOpen && !macroCardId;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040c09] select-none">
@@ -570,25 +571,25 @@ export function App() {
         )}
       </AnimatePresence>
 
-      {/* HUD Completo (appare dopo l'accensione dell'albero) */}
+      {/* HUD Completo (appare dopo l'accensione dell'albero e si dissolve durante il volo macro/modale) */}
       <AnimatePresence>
-        {ignitionPhase === "lit" && (
+        {showLitHud && (
           <>
             {/* Barra controlli: su mobile in riga pulita sopra al titolo (con contatore luci a sinistra), su desktop in alto a destra */}
             <motion.div
               key="hud-controls"
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
+              exit={{ opacity: 0, y: -8, transition: { duration: 0.26 } }}
               transition={{ duration: 0.6 }}
               className="fixed top-[max(10px,env(safe-area-inset-top))] inset-x-0 px-3.5 sm:inset-x-auto sm:px-0 sm:top-[max(14px,env(safe-area-inset-top))] sm:right-[max(14px,env(safe-area-inset-right))] z-30 flex items-center justify-between sm:justify-end gap-2 pointer-events-none"
             >
               {/* Contatore luci compatto in alto a sinistra solo su mobile */}
               <div
-                className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-xl pointer-events-auto border transition-all duration-500 ${
+                className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-md sm:backdrop-blur-xl pointer-events-auto border transition-all duration-500 ${
                   allOpened
-                    ? "bg-[#14261e]/82 border-[#f0d797]/70 shadow-[inset_0_1px_0_rgba(255,244,212,0.22),0_0_20px_rgba(240,215,151,0.28)]"
-                    : "bg-[#06120e]/72 border-[#dfc07c]/24 shadow-[inset_0_1px_0_rgba(247,231,192,0.12)]"
+                    ? "bg-[#14261e]/88 sm:bg-[#14261e]/82 border-[#f0d797]/70 shadow-[inset_0_1px_0_rgba(255,244,212,0.22),0_0_20px_rgba(240,215,151,0.28)]"
+                    : "bg-[#06120e]/82 sm:bg-[#06120e]/72 border-[#dfc07c]/24 shadow-[inset_0_1px_0_rgba(247,231,192,0.12)]"
                 }`}
               >
                 <SparklesIcon className="w-3 h-3 text-[#f0d797]" />
@@ -614,7 +615,7 @@ export function App() {
                   onClick={handleReplayIgnition}
                   aria-label="Rivivi accensione"
                   title="Rivivi accensione"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/80 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/82 sm:bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/80 backdrop-blur-md sm:backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
                 >
                   <SparklesIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
@@ -625,10 +626,10 @@ export function App() {
                   aria-label="Attiva o disattiva Carillon di Vigilia"
                   aria-pressed={carillonOn}
                   title="Carillon di Vigilia"
-                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center backdrop-blur-xl border active:scale-95 transition-all cursor-pointer ${
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center backdrop-blur-md sm:backdrop-blur-xl border active:scale-95 transition-all cursor-pointer ${
                     carillonOn
                       ? "bg-[#c9a45c]/22 border-[#f0d797]/75 text-[#fff4d4] shadow-[inset_0_1px_0_rgba(255,244,212,0.28),0_0_18px_rgba(240,215,151,0.32)]"
-                      : "bg-[#06120e]/70 border-[#dfc07c]/28 text-[#f0d797]/80 shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd]"
+                      : "bg-[#06120e]/82 sm:bg-[#06120e]/70 border-[#dfc07c]/28 text-[#f0d797]/80 shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd]"
                   }`}
                 >
                   <Music className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -644,7 +645,7 @@ export function App() {
                   aria-label="Attiva o disattiva suoni"
                   aria-pressed={soundEnabled}
                   title="Suoni"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/85 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/82 sm:bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/85 backdrop-blur-md sm:backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
                 >
                   {soundEnabled ? (
                     <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -659,7 +660,7 @@ export function App() {
               key="hud-header"
               initial={{ opacity: 0, y: -14 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
+              exit={{ opacity: 0, y: -8, transition: { duration: 0.26 } }}
               transition={{ duration: 0.7 }}
               className="fixed top-0 inset-x-0 z-20 pt-[calc(max(10px,env(safe-area-inset-top))+46px)] sm:pt-[max(20px,env(safe-area-inset-top))] px-4 text-center pointer-events-none flex flex-col items-center"
             >
@@ -710,12 +711,12 @@ export function App() {
               key="hud-dock"
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
+              exit={{ opacity: 0, y: 12, transition: { duration: 0.26 } }}
               transition={{ duration: 0.7, delay: 0.12 }}
               aria-label="Selezione rapida familiare"
               className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] inset-x-0 z-20 flex justify-center px-3 pointer-events-none"
             >
-              <div className="pointer-events-auto max-w-full flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-[#06120e]/76 border border-[#dfc07c]/26 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_16px_42px_rgba(0,0,0,0.6)] overflow-x-auto no-scrollbar dock-edge-mask touch-pan-x">
+              <div className="pointer-events-auto max-w-full flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-[#06120e]/86 sm:bg-[#06120e]/76 border border-[#dfc07c]/26 backdrop-blur-md sm:backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_16px_42px_rgba(0,0,0,0.6)] overflow-x-auto no-scrollbar dock-edge-mask touch-pan-x">
                 {cards.map((card) => {
                   const isOpened = openedIds.has(card.id);
                   const style = DOCK_LIT_STYLES[card.sigillo] || DOCK_LIT_STYLES.oro;
