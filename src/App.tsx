@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "framer-motion";
 import { Music, RotateCcw, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
 import { NATALE_CONFIG, type BigliettoFamiglia, type ColoreSigillo } from "./biglietti";
-import {
-  ChristmasTreeScene,
-  type IgnitionLiveState,
-  type IgnitionPhase,
-} from "./components/ChristmasTreeScene";
+import type { IgnitionLiveState, IgnitionPhase } from "./components/ChristmasTreeScene";
 import { InvitationModal } from "./components/InvitationModal";
 import { soundEngine } from "./lib/sound";
 import { haptics } from "./lib/haptics";
+
+const ChristmasTreeScene = lazy(() => import("./components/ChristmasTreeScene"));
 
 const STORAGE_KEY = "natale_2026_opened_ids_v2";
 const IGNITE_RING_CIRCUMFERENCE = 2 * Math.PI * 44; // r = 44 -> 276.46
@@ -177,8 +175,10 @@ export function App() {
   useEffect(() => {
     if (ignitionPhase === "lit" && pendingDeepLinkCard) {
       const target = pendingDeepLinkCard;
-      setPendingDeepLinkCard(null);
-      const timer = window.setTimeout(() => handleSelectCard(target), 320);
+      const timer = window.setTimeout(() => {
+        setPendingDeepLinkCard(null);
+        handleSelectCard(target);
+      }, 320);
       return () => window.clearTimeout(timer);
     }
   }, [ignitionPhase, pendingDeepLinkCard, handleSelectCard]);
@@ -442,17 +442,23 @@ export function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040c09] select-none">
-      {/* Scena 3D WebGL a pieno schermo */}
-      <ChristmasTreeScene
-        cards={cards}
-        openedIds={openedIds}
-        isModalOpen={isModalOpen}
-        focusedCardId={focusedCardId}
-        macroCardId={macroCardId}
-        ignitionPhase={ignitionPhase}
-        ignitionStateRef={ignitionStateRef}
-        onSelectCard={handleSelectCard}
-      />
+      {/* Scena 3D WebGL caricata in lazy-loading per First Paint istantaneo */}
+      <Suspense
+        fallback={
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#0b2018_0%,#040c09_74%)]" />
+        }
+      >
+        <ChristmasTreeScene
+          cards={cards}
+          openedIds={openedIds}
+          isModalOpen={isModalOpen}
+          focusedCardId={focusedCardId}
+          macroCardId={macroCardId}
+          ignitionPhase={ignitionPhase}
+          ignitionStateRef={ignitionStateRef}
+          onSelectCard={handleSelectCard}
+        />
+      </Suspense>
 
       {/* Overlay Rituale d'Ingresso ("Hold to Ignite") */}
       <AnimatePresence>
@@ -480,6 +486,12 @@ export function App() {
             </div>
 
             <div className="flex flex-col items-center gap-4 pointer-events-auto mb-2">
+              {pendingDeepLinkCard && (
+                <p className="font-sans-luxury text-[10.5px] tracking-[0.22em] uppercase text-[#f0d797]/85 text-center px-3.5 py-1 rounded-full bg-[#081812]/75 border border-[#dfc07c]/30">
+                  Un biglietto per {pendingDeepLinkCard.nome} ti aspetta
+                </p>
+              )}
+
               {/* Emblema Scintilla d'Oro Tattile */}
               <motion.button
                 type="button"

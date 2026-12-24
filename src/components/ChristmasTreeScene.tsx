@@ -43,6 +43,22 @@ const TREE_SCALE = 0.93;
 
 const damp = (speed: number, dt: number) => 1 - Math.exp(-speed * Math.min(dt, 0.05));
 
+/** Pulizia WebGL differita compatibile con React StrictMode */
+function useDisposeOnUnmount(disposables: Array<{ dispose: () => void }>) {
+  const cancelRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (cancelRef.current !== null) {
+      window.clearTimeout(cancelRef.current);
+      cancelRef.current = null;
+    }
+    return () => {
+      cancelRef.current = window.setTimeout(() => {
+        disposables.forEach((d) => d.dispose());
+      }, 0);
+    };
+  }, [disposables]);
+}
+
 function getTreeRadiusAtY(y: number): number {
   const h = THREE.MathUtils.clamp((y + 1.78) / 4.14, 0, 1);
   return 1.82 * Math.pow(1 - h, 0.88) + 0.06;
@@ -465,20 +481,42 @@ function createLuxuryTreeSkirtTextures(): {
   bCtx.fillStyle = "#585858";
   bCtx.fillRect(0, 0, size, size);
 
-  // Micro-trama deterministica del velluto
+  // Micro-trama deterministica del velluto tramite tile 128x128 (50x più veloce)
+  const tileSize = 128;
+  const tileMap = document.createElement("canvas");
+  tileMap.width = tileSize;
+  tileMap.height = tileSize;
+  const tmCtx = tileMap.getContext("2d")!;
+
+  const tileBump = document.createElement("canvas");
+  tileBump.width = tileSize;
+  tileBump.height = tileSize;
+  const tbCtx = tileBump.getContext("2d")!;
+
   let seed = 135792468;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 18000; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
+  for (let i = 0; i < 450; i++) {
+    const x = rand() * tileSize;
+    const y = rand() * tileSize;
     const light = rand() > 0.5;
-    ctx.fillStyle = light ? "rgba(255, 220, 210, 0.032)" : "rgba(0, 0, 0, 0.06)";
-    ctx.fillRect(x, y, 1.5, 1.5);
-    bCtx.fillStyle = light ? "#686868" : "#484848";
-    bCtx.fillRect(x, y, 1.5, 1.5);
+    tmCtx.fillStyle = light ? "rgba(255, 220, 210, 0.032)" : "rgba(0, 0, 0, 0.06)";
+    tmCtx.fillRect(x, y, 1.5, 1.5);
+    tbCtx.fillStyle = light ? "#686868" : "#484848";
+    tbCtx.fillRect(x, y, 1.5, 1.5);
+  }
+
+  const mapPattern = ctx.createPattern(tileMap, "repeat");
+  if (mapPattern) {
+    ctx.fillStyle = mapPattern;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const bumpPattern = bCtx.createPattern(tileBump, "repeat");
+  if (bumpPattern) {
+    bCtx.fillStyle = bumpPattern;
+    bCtx.fillRect(0, 0, size, size);
   }
 
   // Anello damasco jacquard tono su tono (u = 0.40..0.54)
@@ -1131,6 +1169,11 @@ function TreeTrunkAndGifts({
   const lightBackRightRef = useRef<THREE.PointLight>(null);
 
   const skirtTextures = useMemo(() => createLuxuryTreeSkirtTextures(), []);
+  const skirtDisposables = useMemo(
+    () => [skirtTextures.map, skirtTextures.bumpMap, skirtTextures.shadowMap, skirtTextures.plinthMap],
+    [skirtTextures]
+  );
+  useDisposeOnUnmount(skirtDisposables);
 
   const giftShadows = useMemo(
     () => [
@@ -1337,6 +1380,8 @@ function RealisticFirFoliage() {
 
   const sprigTexture = useMemo(() => createPineSprigTexture(), []);
   const sprigGeo = useMemo(() => buildCrossedSprigGeometry(), []);
+  const foliageDisposables = useMemo(() => [sprigTexture, sprigGeo], [sprigTexture, sprigGeo]);
+  useDisposeOnUnmount(foliageDisposables);
 
   const { foliageMatrices, foliageColors, woodMatrices } = useMemo(() => {
     const fMats: THREE.Matrix4[] = [];
@@ -3776,6 +3821,12 @@ function CameraRig({
   });
 
   const isMacro = Boolean(macroPlacement);
+  const prefersReducedMotion = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+    []
+  );
 
   return (
     <OrbitControls
@@ -3795,7 +3846,7 @@ function CameraRig({
       dampingFactor={0.05}
       minPolarAngle={Math.PI * 0.28}
       maxPolarAngle={Math.PI * 0.56}
-      autoRotate={!isMacro && !isModalOpen && ignitionPhase !== "igniting"}
+      autoRotate={!prefersReducedMotion && !isMacro && !isModalOpen && ignitionPhase !== "igniting"}
       autoRotateSpeed={ignitionPhase === "prelude" ? 0.28 : 0.45}
     />
   );
@@ -3893,10 +3944,38 @@ export const ChristmasTreeScene = memo(function ChristmasTreeScene({
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
   const baubleTextures = useMemo(() => createLuxuryBaubleTextures(), []);
   const sharedBaubleGeometries = useMemo(() => createSharedBaubleGeometries(), []);
+  const sceneDisposables = useMemo(
+    () => [
+      baubleTextures.bumpMap,
+      baubleTextures.roughnessMap,
+      ...Object.values(sharedBaubleGeometries),
+    ],
+    [baubleTextures, sharedBaubleGeometries]
+  );
+  useDisposeOnUnmount(sceneDisposables);
+
   const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const contextCleanupRef = useRef<(() => void) | null>(null);
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [modalSettled, setModalSettled] = useState(false);
+  const [isDocumentHidden, setIsDocumentHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden
+  );
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [canvasKey, setCanvasKey] = useState(0);
   const hideHtml = ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsDocumentHidden(document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      contextCleanupRef.current?.();
+      contextCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isModalOpen) {
@@ -3907,7 +3986,7 @@ export const ChristmasTreeScene = memo(function ChristmasTreeScene({
     return () => window.clearTimeout(timer);
   }, [isModalOpen]);
 
-  const pauseCanvas = isModalOpen && modalSettled;
+  const pauseCanvas = isDocumentHidden || (isModalOpen && modalSettled);
 
   const openedCount = useMemo(
     () => cards.filter((c) => openedIds.has(c.id)).length,
@@ -3927,19 +4006,43 @@ export const ChristmasTreeScene = memo(function ChristmasTreeScene({
   );
 
   return (
-    <div className="absolute inset-0 w-full h-full">
-      <WebGLErrorBoundary>
-        <Canvas
-          frameloop={pauseCanvas ? "demand" : "always"}
-          dpr={isCoarsePointer ? [1, 1.5] : [1, 2]}
-          camera={{ position: [0, -0.1, 10.8], fov: 42 }}
-          gl={{
-            antialias: true,
-            powerPreference: "high-performance",
-            toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.12,
-          }}
-        >
+    <div className="absolute inset-0 w-full h-full bg-[radial-gradient(ellipse_at_center,#0b2018_0%,#040c09_74%)]">
+      <div
+        className={`absolute inset-0 w-full h-full transition-opacity duration-700 ${
+          canvasReady ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        <WebGLErrorBoundary>
+          <Canvas
+            key={canvasKey}
+            frameloop={pauseCanvas ? "demand" : "always"}
+            dpr={isCoarsePointer ? [1, 1.5] : [1, 2]}
+            camera={{ position: [0, -0.1, 10.8], fov: 42 }}
+            onCreated={({ gl }) => {
+              setCanvasReady(true);
+              contextCleanupRef.current?.();
+              const dom = gl.domElement;
+              const onLost = (e: Event) => {
+                e.preventDefault();
+                setCanvasReady(false);
+              };
+              const onRestored = () => {
+                setCanvasKey((k) => k + 1);
+              };
+              dom.addEventListener("webglcontextlost", onLost);
+              dom.addEventListener("webglcontextrestored", onRestored);
+              contextCleanupRef.current = () => {
+                dom.removeEventListener("webglcontextlost", onLost);
+                dom.removeEventListener("webglcontextrestored", onRestored);
+              };
+            }}
+            gl={{
+              antialias: true,
+              powerPreference: "high-performance",
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 1.12,
+            }}
+          >
           <color attach="background" args={["#040c09"]} />
           <fog attach="fog" args={["#040c09", 17.5, 30]} />
 
@@ -4029,8 +4132,9 @@ export const ChristmasTreeScene = memo(function ChristmasTreeScene({
           />
 
           <PostEffects macroPlacement={macroPlacement} />
-        </Canvas>
-      </WebGLErrorBoundary>
+          </Canvas>
+        </WebGLErrorBoundary>
+      </div>
 
       {/* Tag 3D proiettati nativamente in React (zero portali createRoot) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
@@ -4081,3 +4185,5 @@ export const ChristmasTreeScene = memo(function ChristmasTreeScene({
     </div>
   );
 });
+
+export default ChristmasTreeScene;

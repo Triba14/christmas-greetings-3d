@@ -132,13 +132,15 @@ export async function exportCardPng(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Micro-grana carta
+  // Micro-grana carta (batched in un singolo path)
   ctx.fillStyle = "rgba(120, 95, 65, 0.025)";
+  ctx.beginPath();
   for (let i = 0; i < 4500; i++) {
     const gx = Math.random() * W;
     const gy = Math.random() * H;
-    ctx.fillRect(gx, gy, 1.5, 1.5);
+    ctx.rect(gx, gy, 1.5, 1.5);
   }
+  ctx.fill();
 
   // Doppia cornice oro
   ctx.strokeStyle = "rgba(186, 147, 74, 0.82)";

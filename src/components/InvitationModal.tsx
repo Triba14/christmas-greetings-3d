@@ -11,7 +11,6 @@ import { ArrowLeft, Download, RotateCw, X } from "lucide-react";
 import type { BigliettoFamiglia, ColoreSigillo } from "../biglietti";
 import { soundEngine } from "../lib/sound";
 import { haptics } from "../lib/haptics";
-import { exportCardPng } from "../lib/exportCardPng";
 import { OrnamentIcon } from "./OrnamentIcon";
 
 interface InvitationModalProps {
@@ -110,7 +109,15 @@ export function InvitationModal({
   const velocityYRef = useRef(0);
   const lastTickBucket = useRef(-1);
   const rustle2Played = useRef(false);
+  const midSlidePlayed = useRef(false);
   const settleHapticPlayed = useRef(false);
+  const hasGyroDataRef = useRef(false);
+  const prefersReducedMotion = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+    []
+  );
   const masterAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const progressDecayAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const pullDecayAnimRef = useRef<ReturnType<typeof animate> | null>(null);
@@ -176,7 +183,8 @@ export function InvitationModal({
       soundEngine.playEnvelopeSlidePulse(0.9);
       haptics.iosMilestoneTick();
     }
-    if (t >= 0.56 && !settleHapticPlayed.current && t < 0.9) {
+    if (t >= 0.56 && !midSlidePlayed.current) {
+      midSlidePlayed.current = true;
       soundEngine.playEnvelopeSlidePulse(0.75);
       haptics.iosMilestoneTick();
     }
@@ -231,7 +239,7 @@ export function InvitationModal({
     });
 
     masterAnimRef.current = animate(openT, 1, {
-      duration: 1.52,
+      duration: prefersReducedMotion ? 0.9 : 1.52,
       ease: "linear",
       onComplete: () => {
         setIsReading(true);
@@ -241,7 +249,7 @@ export function InvitationModal({
         }
       },
     });
-  }, [card, gestureProgress, onMarkOpened, openT, pullY, tiltXRaw, tiltYRaw]);
+  }, [card, gestureProgress, onMarkOpened, openT, prefersReducedMotion, pullY, tiltXRaw, tiltYRaw]);
 
   useEffect(() => {
     ensurePaperGrainBitmap();
@@ -260,9 +268,10 @@ export function InvitationModal({
 
   // Giroscopio in modalità lettura
   useEffect(() => {
-    if (!isReading || !window.DeviceOrientationEvent) return;
+    if (!isReading || prefersReducedMotion || !window.DeviceOrientationEvent) return;
     const onOrientation = (e: DeviceOrientationEvent) => {
       if (e.gamma === null || e.beta === null) return;
+      hasGyroDataRef.current = true;
       const nx = Math.max(-5, Math.min(5, e.gamma * 0.16));
       const ny = Math.max(-5, Math.min(5, (e.beta - 45) * 0.12));
       tiltYRaw.set(nx);
@@ -270,7 +279,7 @@ export function InvitationModal({
     };
     window.addEventListener("deviceorientation", onOrientation, { passive: true });
     return () => window.removeEventListener("deviceorientation", onOrientation);
-  }, [isReading, tiltXRaw, tiltYRaw]);
+  }, [isReading, prefersReducedMotion, tiltXRaw, tiltYRaw]);
 
   const cancelInteraction = () => {
     if (rafId.current) {
@@ -424,12 +433,21 @@ export function InvitationModal({
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse" || !isReading || !cardRef.current) return;
+    if (!isReading || prefersReducedMotion || !cardRef.current) return;
     const rect = cardRef.current.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    tiltYRaw.set(nx * 10);
-    tiltXRaw.set(-ny * 8);
+    const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - rect.left) / rect.width - 0.5));
+    const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - rect.top) / rect.height - 0.5));
+    const factorX = e.pointerType === "mouse" ? 10 : 7;
+    const factorY = e.pointerType === "mouse" ? 8 : 5.5;
+    tiltYRaw.set(nx * factorX);
+    tiltXRaw.set(-ny * factorY);
+  };
+
+  const handleCardPointerEnd = () => {
+    if (!hasGyroDataRef.current) {
+      tiltXRaw.set(0);
+      tiltYRaw.set(0);
+    }
   };
 
   const handlePointerLeave = () => {
@@ -450,6 +468,7 @@ export function InvitationModal({
     if (isSaving) return;
     setIsSaving(true);
     try {
+      const { exportCardPng } = await import("../lib/exportCardPng");
       const outcome = await exportCardPng(card, { data: dateLabel, firma: signature });
       if (outcome === "downloaded") {
         onNotify("Biglietto salvato in alta risoluzione");
@@ -467,6 +486,9 @@ export function InvitationModal({
 
   return (
     <motion.div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Biglietto di Natale per ${card.nome}`}
       className="fixed inset-0 z-40 flex items-center justify-center px-3.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))] bg-[radial-gradient(circle_at_center,rgba(4,12,9,0.26)_0%,rgba(3,9,7,0.74)_100%)] overflow-y-auto"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -536,6 +558,8 @@ export function InvitationModal({
         <motion.div
           ref={cardRef}
           onPointerMove={handleCardPointerMove}
+          onPointerUp={handleCardPointerEnd}
+          onPointerCancel={handleCardPointerEnd}
           onPointerLeave={handlePointerLeave}
           style={{
             y: cardYCombined,
@@ -543,7 +567,7 @@ export function InvitationModal({
             clipPath: isReading ? undefined : cardClip,
             willChange: "transform",
           }}
-          className="w-full perspective-1400"
+          className="w-full perspective-1400 touch-manipulation"
         >
           <motion.div
             style={isReading ? { rotateX, rotateY } : undefined}
@@ -961,7 +985,7 @@ export function InvitationModal({
           </motion.button>
 
           {/* 18 Scintille dorate allo schiudersi */}
-          {hasOpened && (
+          {hasOpened && !prefersReducedMotion && (
             <div className="absolute left-1/2 top-[44%] pointer-events-none">
               {Array.from({ length: 18 }).map((_, idx) => {
                 const angle = (Math.PI * 2 * idx) / 18;

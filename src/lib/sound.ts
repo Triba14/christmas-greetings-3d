@@ -18,6 +18,7 @@ class SoundEngine {
   private carillonSessionId = 0;
   private iosAudioUnlocked = false;
   private silentAudioEl: HTMLAudioElement | null = null;
+  private wasRunningBeforeHide = false;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -29,6 +30,32 @@ class SoundEngine {
       window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
       window.addEventListener("click", unlock, { capture: true, passive: true });
       window.addEventListener("keydown", unlock, { capture: true, passive: true });
+
+      const suspendAudio = () => {
+        if (this.ctx && (this.ctx.state as string) === "running") {
+          this.wasRunningBeforeHide = true;
+          this.ctx.suspend().catch(() => {});
+        }
+      };
+
+      const handleVisibility = () => {
+        if (document.hidden) {
+          suspendAudio();
+        } else if (
+          this.wasRunningBeforeHide &&
+          this.enabled &&
+          this.ctx &&
+          (this.ctx.state as string) === "suspended"
+        ) {
+          this.wasRunningBeforeHide = false;
+          if (this.carillonTimer !== null) {
+            this.ctx.resume().catch(() => {});
+          }
+        }
+      };
+
+      document.addEventListener("visibilitychange", handleVisibility);
+      window.addEventListener("pagehide", suspendAudio);
     }
   }
 
