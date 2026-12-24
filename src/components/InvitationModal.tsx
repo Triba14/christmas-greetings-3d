@@ -29,6 +29,7 @@ const SEAL_GRADIENTS: Record<ColoreSigillo, string> = {
   bordeaux: "radial-gradient(circle at 32% 28%, #a12936 0%, #7d1924 55%, #510d14 100%)",
   blu: "radial-gradient(circle at 32% 28%, #2e66b8 0%, #1b4382 56%, #0e264d 100%)",
   oro: "radial-gradient(circle at 32% 28%, #e4c174 0%, #be9442 58%, #83601f 100%)",
+  platino: "radial-gradient(circle at 32% 28%, #e4e9f2 0%, #adb7c7 56%, #687385 100%)",
   prugna: "radial-gradient(circle at 32% 28%, #963c9e 0%, #6d2375 56%, #421147 100%)",
   bosco: "radial-gradient(circle at 32% 28%, #2e6b50 0%, #1d4a36 58%, #0f2c1f 100%)",
   rame: "radial-gradient(circle at 32% 28%, #d17336 0%, #a34f1d 56%, #662d0c 100%)",

@@ -2686,6 +2686,17 @@ const SEAL_JEWEL_COLORS: Record<
     starColor: "text-[#f0d797]",
     dot: "bg-[#f2c35a]",
   },
+  platino: {
+    base: "#d8dee8",
+    emissive: "#3b4352",
+    litBase: "#f5f8ff",
+    litEmissive: "#c8d6eb",
+    lightColor: "#e8f0ff",
+    badgeBorder: "border-[#dbe5f5]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(219,229,245,0.55)]",
+    starColor: "text-[#eef4ff]",
+    dot: "bg-[#d8dee8]",
+  },
   prugna: {
     base: "#942fa3",
     emissive: "#380c40",

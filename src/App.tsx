@@ -27,6 +27,10 @@ const DOCK_LIT_STYLES: Record<ColoreSigillo, { dot: string; border: string }> = 
     dot: "bg-[#f0d797] shadow-[0_0_9px_rgba(240,215,151,0.95)]",
     border: "bg-[#c9a45c]/20 text-[#fff3d1] border-[#f0d797]/55",
   },
+  platino: {
+    dot: "bg-[#e3eaf5] shadow-[0_0_9px_rgba(227,234,245,0.95)]",
+    border: "bg-[#d8e1f0]/15 text-[#f7faff] border-[#dce6f7]/60",
+  },
   prugna: {
     dot: "bg-[#d45ce0] shadow-[0_0_9px_rgba(212,92,224,0.95)]",
     border: "bg-[#c048cc]/15 text-[#fceeff] border-[#e28ceb]/55",
