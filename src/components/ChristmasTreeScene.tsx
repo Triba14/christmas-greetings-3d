@@ -2591,7 +2591,7 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
   const n = cards.length;
   if (n === 0) return [];
 
-  const tierPattern = [0.16, 0.6, 0.34, 0.78, 0.24, 0.68];
+  const tierPattern = [0.16, 0.56, 0.3, 0.76, 0.2, 0.64, 0.38, 0.8, 0.46];
 
   return cards.map((card, i) => {
     const t = n === 1 ? 0.45 : tierPattern[i % tierPattern.length];
@@ -3020,7 +3020,8 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
       camera.getWorldDirection(planeNormal);
-      planePoint.copy(camera.position).addScaledVector(planeNormal, 7.8);
+      const trailDist = Math.max(2.5, camera.position.length() - 1.8);
+      planePoint.copy(camera.position).addScaledVector(planeNormal, trailDist);
       plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
 
       raycaster.setFromCamera(ndc, camera);
@@ -3121,6 +3122,11 @@ function CameraRig({
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const tangent = useMemo(() => new THREE.Vector3(), []);
   const wasMacro = useRef(false);
+  const savedHorizRadiusRef = useRef(9.7);
+  const savedCamYRef = useRef(0.28);
+  const prevPhaseRef = useRef<IgnitionPhase>(ignitionPhase);
+  const transitionGoalRef = useRef<{ r: number; y: number } | null>(null);
+  const lastRecoilRef = useRef(0);
 
   useFrame((_, dt) => {
     const controls = controlsRef.current;
@@ -3128,7 +3134,16 @@ function CameraRig({
     const f = damp(5.8, dt);
 
     if (macroPlacement) {
+      if (!wasMacro.current) {
+        savedHorizRadiusRef.current = THREE.MathUtils.clamp(
+          Math.hypot(camera.position.x, camera.position.z) || 9.7,
+          4.2,
+          13.8
+        );
+        savedCamYRef.current = camera.position.y;
+      }
       wasMacro.current = true;
+      transitionGoalRef.current = null;
       const ball = macroPlacement.worldBallCenter;
       const rad = macroPlacement.radialDir;
       tangent.set(-rad.z, 0, rad.x);
@@ -3147,44 +3162,77 @@ function CameraRig({
     }
 
     if (wasMacro.current) {
+      const restoreR = savedHorizRadiusRef.current;
+      const restoreY = savedCamYRef.current;
       controls.target.lerp(DEFAULT_TARGET, f);
       const currentHoriz = Math.hypot(camera.position.x, camera.position.z) || 1;
       const angle = Math.atan2(camera.position.x, camera.position.z);
-      desiredCamPos.set(Math.sin(angle) * 9.7, 0.28, Math.cos(angle) * 9.7);
+      desiredCamPos.set(Math.sin(angle) * restoreR, restoreY, Math.cos(angle) * restoreR);
       camera.position.lerp(desiredCamPos, f);
       controls.update();
 
-      if (Math.abs(currentHoriz - 9.7) < 0.08 && controls.target.distanceTo(DEFAULT_TARGET) < 0.04) {
+      if (
+        Math.abs(currentHoriz - restoreR) < 0.08 &&
+        Math.abs(camera.position.y - restoreY) < 0.08 &&
+        controls.target.distanceTo(DEFAULT_TARGET) < 0.04
+      ) {
         wasMacro.current = false;
       }
       return;
     }
 
     const st = ignitionStateRef.current;
-    const climaxRecoil =
-      st.climax > 0.001 && st.climax < 0.99 ? Math.pow(Math.sin(st.climax * Math.PI), 1.35) * 0.17 : 0;
-    const targetR = (st.phase === "prelude" ? 10.8 : 9.7) + climaxRecoil;
-    const targetY = st.phase === "prelude" ? -0.1 : 0.28;
-    const curR = Math.hypot(camera.position.x, camera.position.z);
+    if (st.phase !== prevPhaseRef.current) {
+      if (st.phase === "prelude") {
+        transitionGoalRef.current = { r: 10.8, y: -0.1 };
+      } else if (st.phase === "lit" && prevPhaseRef.current === "prelude") {
+        transitionGoalRef.current = { r: 9.7, y: 0.28 };
+      } else {
+        transitionGoalRef.current = null;
+      }
+      prevPhaseRef.current = st.phase;
+    }
+
+    const curR = Math.hypot(camera.position.x, camera.position.z) || 1;
 
     if (st.phase === "igniting") {
-      // Leggera rotazione azimutale fluida durante la salita della spirale
+      // Leggera rotazione azimutale fluida e dolly-in durante la salita della spirale
       const angle = Math.atan2(camera.position.x, camera.position.z) + dt * 0.18;
-      const nextR = THREE.MathUtils.lerp(curR, targetR, damp(2.4, dt));
+      const nextR = THREE.MathUtils.lerp(curR, 9.7, damp(2.4, dt));
       camera.position.x = Math.sin(angle) * nextR;
       camera.position.z = Math.cos(angle) * nextR;
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, damp(2.4, dt));
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.28, damp(2.4, dt));
       controls.update();
       return;
     }
 
-    if (Math.abs(curR - targetR) > 0.02 || Math.abs(camera.position.y - targetY) > 0.02) {
-      const nextR = THREE.MathUtils.lerp(curR, targetR, damp(3.2, dt));
-      const scale = nextR / Math.max(0.01, curR);
+    // Respiro morbido incrementale durante il climax (senza sovrascrivere lo zoom utente)
+    const climaxRecoil =
+      st.climax > 0.001 && st.climax < 0.99
+        ? Math.pow(Math.sin(st.climax * Math.PI), 1.35) * 0.17
+        : 0;
+    const recoilDelta = climaxRecoil - lastRecoilRef.current;
+    lastRecoilRef.current = climaxRecoil;
+    if (Math.abs(recoilDelta) > 0.0001) {
+      const nextR = Math.max(4.2, curR + recoilDelta);
+      const scale = nextR / curR;
       camera.position.x *= scale;
       camera.position.z *= scale;
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, damp(3.2, dt));
       controls.update();
+    }
+
+    if (transitionGoalRef.current) {
+      const { r: goalR, y: goalY } = transitionGoalRef.current;
+      const nextR = THREE.MathUtils.lerp(curR, goalR, damp(3.2, dt));
+      const scale = nextR / curR;
+      camera.position.x *= scale;
+      camera.position.z *= scale;
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, goalY, damp(3.2, dt));
+      controls.update();
+
+      if (Math.abs(nextR - goalR) < 0.05 && Math.abs(camera.position.y - goalY) < 0.04) {
+        transitionGoalRef.current = null;
+      }
     }
   });
 
@@ -3195,15 +3243,19 @@ function CameraRig({
       ref={controlsRef}
       makeDefault
       enabled={!isMacro && !isModalOpen}
+      onStart={() => {
+        transitionGoalRef.current = null;
+      }}
       target={[0, -0.18, 0]}
       enablePan={false}
       enableZoom={true}
-      minDistance={3}
-      maxDistance={15}
+      zoomSpeed={0.85}
+      minDistance={4.2}
+      maxDistance={13.8}
       enableDamping
       dampingFactor={0.05}
-      minPolarAngle={Math.PI * 0.34}
-      maxPolarAngle={Math.PI * 0.54}
+      minPolarAngle={Math.PI * 0.28}
+      maxPolarAngle={Math.PI * 0.56}
       autoRotate={!isMacro && !isModalOpen && ignitionPhase !== "igniting"}
       autoRotateSpeed={ignitionPhase === "prelude" ? 0.28 : 0.45}
     />
@@ -3311,7 +3363,7 @@ export function ChristmasTreeScene({
           }}
         >
           <color attach="background" args={["#040c09"]} />
-          <fog attach="fog" args={["#040c09", 10.5, 22]} />
+          <fog attach="fog" args={["#040c09", 14.5, 26]} />
 
           <Environment resolution={256} frames={1} environmentIntensity={0.45}>
             <color attach="background" args={["#06130e"]} />

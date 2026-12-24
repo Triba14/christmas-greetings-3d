@@ -641,11 +641,11 @@ export function InvitationModal({
             <div className="absolute inset-[6px] border-b border-x border-[#c9a45c]/30 rounded-b-[4px]" />
             <motion.div className="absolute inset-0 opacity-40" style={{ background: envSheenGradient }} />
 
-            <div className="absolute bottom-[10%] inset-x-0 text-center flex flex-col items-center gap-0.5 z-10">
+            <div className="absolute bottom-[9%] inset-x-0 px-6 text-center flex flex-col items-center gap-0.5 z-10">
               <span className="font-sans-luxury text-[9.5px] tracking-[0.28em] uppercase text-[#7a6b5d]">
                 Per
               </span>
-              <span className="font-script-luxury text-[clamp(2rem,6.5vw,2.45rem)] text-[#241d18] leading-[1.05]">
+              <span className="font-script-luxury text-[clamp(1.78rem,5.8vw,2.3rem)] text-[#241d18] leading-[1.05] whitespace-nowrap">
                 {card.nome}
               </span>
             </div>
