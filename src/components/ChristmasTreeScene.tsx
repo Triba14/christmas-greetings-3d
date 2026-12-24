@@ -1706,6 +1706,7 @@ function IgnitionSpiralWave({
 }) {
   const count = 140;
   const lightRef = useRef<THREE.PointLight>(null);
+  const pointsRef = useRef<THREE.Points>(null);
 
   const { geo, positions, alphas, sizes, uniforms } = useMemo(() => {
     const g = new THREE.BufferGeometry();
@@ -1730,16 +1731,22 @@ function IgnitionSpiralWave({
   useFrame((state) => {
     const t = state.clock.elapsedTime;
     const st = ignitionStateRef.current;
-    const active = st.phase === "igniting" || (st.phase === "prelude" && st.spiral > 0.005);
+    const tailDrain = st.phase === "lit" && st.climax > 0.001 && st.climax < 0.24;
+    const active =
+      st.phase === "igniting" ||
+      (st.phase === "prelude" && st.spiral > 0.005) ||
+      tailDrain;
+
+    if (pointsRef.current) {
+      pointsRef.current.visible = active;
+    }
 
     if (!active) {
       if (lightRef.current) lightRef.current.intensity = 0;
-      for (let i = 0; i < count; i++) alphas[i] = 0;
-      geo.attributes.aAlpha.needsUpdate = true;
       return;
     }
 
-    const headProgress = st.spiral;
+    const headProgress = tailDrain ? 1.0 + (st.climax / 0.24) * 0.26 : st.spiral;
     const turns = 3.5;
 
     for (let i = 0; i < count; i++) {
@@ -1750,10 +1757,10 @@ function IgnitionSpiralWave({
         continue;
       }
       const clampedP = THREE.MathUtils.clamp(p, 0, 1);
-      const y = THREE.MathUtils.lerp(-1.85, 2.8, clampedP);
+      const y = THREE.MathUtils.lerp(-1.85, 2.86, clampedP);
       const baseR =
         clampedP > 0.9
-          ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.04, (clampedP - 0.9) * 10)
+          ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.03, (clampedP - 0.9) * 10)
           : getTreeRadiusAtY(y) + 0.14;
       const angle = clampedP * Math.PI * 2 * turns + t * 1.4;
       const jitter = Math.sin(i * 12.7 + t * 6) * 0.045 * trailOffset;
@@ -1762,7 +1769,12 @@ function IgnitionSpiralWave({
       positions[i * 3 + 1] = y + Math.cos(i * 7.3 + t * 5) * 0.04 * trailOffset;
       positions[i * 3 + 2] = Math.sin(angle) * (baseR + jitter);
 
-      alphas[i] = (1 - trailOffset) * (st.phase === "igniting" ? 0.95 : 0.8 * Math.min(1, st.hold * 1.4));
+      const phaseFade = tailDrain
+        ? 0.95 * (1 - st.climax / 0.24)
+        : st.phase === "igniting"
+          ? 0.95
+          : 0.8 * Math.min(1, st.hold * 1.4);
+      alphas[i] = (1 - trailOffset) * phaseFade;
       sizes[i] = (1 - trailOffset * 0.65) * 1.65;
     }
 
@@ -1771,18 +1783,23 @@ function IgnitionSpiralWave({
     geo.attributes.aSize.needsUpdate = true;
 
     if (lightRef.current) {
-      const hy = THREE.MathUtils.lerp(-1.85, 2.8, headProgress);
+      const clampedHead = Math.min(1, headProgress);
+      const hy = THREE.MathUtils.lerp(-1.85, 2.86, clampedHead);
       const hr = getTreeRadiusAtY(hy) + 0.22;
-      const ha = headProgress * Math.PI * 2 * turns + t * 1.4;
+      const ha = clampedHead * Math.PI * 2 * turns + t * 1.4;
       lightRef.current.position.set(Math.cos(ha) * hr, hy, Math.sin(ha) * hr);
-      lightRef.current.intensity = st.phase === "igniting" ? 4.2 : 2.6 * st.hold;
+      lightRef.current.intensity = tailDrain
+        ? 4.2 * (1 - st.climax / 0.24)
+        : st.phase === "igniting"
+          ? 4.2
+          : 2.6 * st.hold;
     }
   });
 
   return (
     <group>
       <pointLight ref={lightRef} color="#ffd982" distance={4.5} decay={2} intensity={0} />
-      <points geometry={geo} frustumCulled={false}>
+      <points ref={pointsRef} geometry={geo} frustumCulled={false} visible={false}>
         <shaderMaterial
           vertexShader={SPIRAL_VERTEX}
           fragmentShader={SPIRAL_FRAGMENT}
@@ -2747,6 +2764,7 @@ function OrnamentNode({
   index,
   isOpened,
   hideHtml,
+  ignitionStateRef,
   textures,
   onSelect,
 }: {
@@ -2754,15 +2772,25 @@ function OrnamentNode({
   index: number;
   isOpened: boolean;
   hideHtml: boolean;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   textures: { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture };
   onSelect: (card: BigliettoFamiglia) => void;
 }) {
   const pendulumRef = useRef<THREE.Group>(null);
   const labelWrapRef = useRef<HTMLDivElement>(null);
+  const ballMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const neckMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const baubleLightRef = useRef<THREE.PointLight>(null);
   const [hovered, setHovered] = useState(false);
 
   const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
-  const [hx, , hz] = placement.hookPosition;
+  const [hx, hy, hz] = placement.hookPosition;
+  const normTreeY = THREE.MathUtils.clamp((hy - 0.37 + 1.85) / 4.7, 0.05, 0.95);
+  const cBase = useMemo(() => new THREE.Color(colors.base), [colors.base]);
+  const cLitBase = useMemo(() => new THREE.Color(colors.litBase), [colors.litBase]);
+  const cEmissive = useMemo(() => new THREE.Color(colors.emissive), [colors.emissive]);
+  const cLitEmissive = useMemo(() => new THREE.Color(colors.litEmissive), [colors.litEmissive]);
+  const cHoverEmissive = useMemo(() => new THREE.Color("#c99a3b"), []);
 
   const sHookGeo = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
@@ -2791,7 +2819,33 @@ function OrnamentNode({
       pendulumRef.current.rotation.x = Math.cos(t * 0.9 + index * 1.3) * 0.018;
       const baseS = placement.scaleFactor;
       const targetScale = hovered && !hideHtml ? baseS * 1.1 : baseS;
-      pendulumRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), damp(12, dt));
+      const nextS = THREE.MathUtils.lerp(pendulumRef.current.scale.x, targetScale, damp(12, dt));
+      pendulumRef.current.scale.setScalar(nextS);
+    }
+
+    const eff = getEffectiveSpiral(ignitionStateRef.current);
+    const waveReach = isOpened
+      ? THREE.MathUtils.smoothstep(eff, normTreeY - 0.1, normTreeY + 0.06)
+      : 0;
+
+    const updateBaubleMat = (mat: THREE.MeshPhysicalMaterial | null) => {
+      if (!mat) return;
+      mat.color.lerpColors(cBase, cLitBase, waveReach);
+      if (waveReach > 0.01) {
+        mat.emissive.lerpColors(cEmissive, cLitEmissive, waveReach);
+        mat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.38, waveReach);
+        mat.toneMapped = waveReach < 0.5;
+      } else {
+        mat.emissive.copy(hovered && !hideHtml ? cHoverEmissive : cEmissive);
+        mat.emissiveIntensity = hovered && !hideHtml ? 0.65 : 0.18;
+        mat.toneMapped = true;
+      }
+    };
+    updateBaubleMat(ballMatRef.current);
+    updateBaubleMat(neckMatRef.current);
+
+    if (baubleLightRef.current) {
+      baubleLightRef.current.intensity = 1.25 * waveReach;
     }
 
     if (labelWrapRef.current) {
@@ -2812,9 +2866,9 @@ function OrnamentNode({
   });
 
   const ballMaterialProps = {
-    color: isOpened ? colors.litBase : colors.base,
-    emissive: isOpened ? colors.litEmissive : hovered && !hideHtml ? "#c99a3b" : colors.emissive,
-    emissiveIntensity: isOpened ? 1.38 : hovered && !hideHtml ? 0.65 : 0.18,
+    color: colors.base,
+    emissive: colors.emissive,
+    emissiveIntensity: 0.18,
     metalness: 0.74,
     roughness: 0.08,
     clearcoat: 1,
@@ -2824,7 +2878,6 @@ function OrnamentNode({
     bumpMap: textures.bumpMap,
     bumpScale: 0.006,
     roughnessMap: textures.roughnessMap,
-    toneMapped: !isOpened,
   };
 
   const brassProps = {
@@ -2874,7 +2927,7 @@ function OrnamentNode({
 
         <mesh position={[0, -0.195, 0]}>
           <cylinderGeometry args={[0.044, 0.058, 0.035, 24]} />
-          <meshPhysicalMaterial {...ballMaterialProps} />
+          <meshPhysicalMaterial ref={neckMatRef} {...ballMaterialProps} />
         </mesh>
 
         <mesh
@@ -2892,7 +2945,7 @@ function OrnamentNode({
           onPointerOut={() => setHovered(false)}
         >
           <sphereGeometry args={[0.205, 64, 48]} />
-          <meshPhysicalMaterial {...ballMaterialProps} />
+          <meshPhysicalMaterial ref={ballMatRef} {...ballMaterialProps} />
         </mesh>
 
         <mesh position={[0, -0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
@@ -2902,16 +2955,17 @@ function OrnamentNode({
 
         {isOpened && (
           <pointLight
+            ref={baubleLightRef}
             position={[0, -0.37, 0]}
             color={colors.lightColor}
-            intensity={1.25}
+            intensity={0}
             distance={1.85}
             decay={2}
           />
         )}
 
         <Html position={[0, -0.65, 0]} center distanceFactor={7.2} zIndexRange={[10, 0]}>
-          <div ref={labelWrapRef} style={{ transition: "opacity 120ms linear" }}>
+          <div ref={labelWrapRef} style={{ willChange: "opacity, transform" }}>
             <button
               type="button"
               onClick={() => onSelect(placement.card)}
@@ -3305,17 +3359,15 @@ function GoldAmbientSparkles({
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
   const groupRef = useRef<THREE.Group>(null);
-  const [visible, setVisible] = useState(false);
 
   useFrame(() => {
-    const show = getEffectiveSpiral(ignitionStateRef.current) > 0.25;
-    if (show !== visible) setVisible(show);
+    if (groupRef.current) {
+      groupRef.current.visible = getEffectiveSpiral(ignitionStateRef.current) > 0.25;
+    }
   });
 
-  if (!visible) return null;
-
   return (
-    <group ref={groupRef}>
+    <group ref={groupRef} visible={false}>
       <Sparkles count={50} scale={[5.5, 5.5, 5.5]} size={2.1} speed={0.3} opacity={0.58} color="#f2cf7e" />
     </group>
   );
@@ -3420,6 +3472,7 @@ export function ChristmasTreeScene({
                 index={idx}
                 isOpened={openedIds.has(placement.card.id)}
                 hideHtml={ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId)}
+                ignitionStateRef={ignitionStateRef}
                 textures={baubleTextures}
                 onSelect={onSelectCard}
               />

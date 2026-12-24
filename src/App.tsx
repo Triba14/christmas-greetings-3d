@@ -65,7 +65,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const holdRafRef = useRef<number | null>(null);
-  const decayRafRef = useRef<number | null>(null);
+  const holdDecayAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const igniteRafRef = useRef<number | null>(null);
   const climaxRafRef = useRef<number | null>(null);
   const carillonStartTimerRef = useRef<number | null>(null);
@@ -96,7 +96,7 @@ export function App() {
       soundEngine.stopCarillon();
       haptics.stop();
       if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
-      if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
+      holdDecayAnimRef.current?.stop();
       if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
       if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
       if (carillonStartTimerRef.current) window.clearTimeout(carillonStartTimerRef.current);
@@ -182,10 +182,8 @@ export function App() {
       cancelAnimationFrame(holdRafRef.current);
       holdRafRef.current = null;
     }
-    if (decayRafRef.current) {
-      cancelAnimationFrame(decayRafRef.current);
-      decayRafRef.current = null;
-    }
+    holdDecayAnimRef.current?.stop();
+    holdDecayAnimRef.current = null;
 
     setIsHoldingIgnite(false);
     holdMV.set(1);
@@ -250,7 +248,8 @@ export function App() {
   const handleSkipIntro = useCallback(() => {
     soundEngine.ensureContext();
     if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
-    if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
+    holdDecayAnimRef.current?.stop();
+    holdDecayAnimRef.current = null;
     if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
     if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
     if (carillonStartTimerRef.current) {
@@ -268,7 +267,8 @@ export function App() {
   const handleReplayIgnition = useCallback(() => {
     closeAllCardViews();
     if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
-    if (decayRafRef.current) cancelAnimationFrame(decayRafRef.current);
+    holdDecayAnimRef.current?.stop();
+    holdDecayAnimRef.current = null;
     if (igniteRafRef.current) cancelAnimationFrame(igniteRafRef.current);
     if (climaxRafRef.current) cancelAnimationFrame(climaxRafRef.current);
     if (carillonStartTimerRef.current) {
@@ -284,44 +284,56 @@ export function App() {
   }, [closeAllCardViews, holdMV]);
 
   // Pressione continua (~900ms) con haptics e decelerazione morbida al rilascio
-  const beginHoldIgnite = useCallback(() => {
-    if (ignitionStateRef.current.phase !== "prelude") return;
-    if (decayRafRef.current) {
-      cancelAnimationFrame(decayRafRef.current);
-      decayRafRef.current = null;
-    }
-
-    soundEngine.ensureContext();
-    setIsHoldingIgnite(true);
-    lastShimmerBucket.current = -1;
-
-    const initialHold = ignitionStateRef.current.hold;
-    const duration = 900;
-    const start = performance.now() - initialHold * duration;
-
-    const step = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      holdMV.set(p);
-      ignitionStateRef.current.hold = p;
-      ignitionStateRef.current.spiral = p * 0.16;
-
-      const bucket = Math.floor(p * 5);
-      if (bucket > lastShimmerBucket.current && p < 0.98) {
-        lastShimmerBucket.current = bucket;
-        haptics.holdStep(p);
-        soundEngine.playIgnitionShimmer(p);
+  const beginHoldIgnite = useCallback(
+    (e?: React.PointerEvent<HTMLButtonElement>) => {
+      if (ignitionStateRef.current.phase !== "prelude") return;
+      if (e) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignora
+        }
       }
-
-      if (p >= 1) {
+      holdDecayAnimRef.current?.stop();
+      holdDecayAnimRef.current = null;
+      if (holdRafRef.current) {
+        cancelAnimationFrame(holdRafRef.current);
         holdRafRef.current = null;
-        startIgnitionSequence();
-        return;
       }
-      holdRafRef.current = requestAnimationFrame(step);
-    };
 
-    holdRafRef.current = requestAnimationFrame(step);
-  }, [holdMV, startIgnitionSequence]);
+      soundEngine.ensureContext();
+      setIsHoldingIgnite(true);
+      lastShimmerBucket.current = -1;
+
+      const initialHold = ignitionStateRef.current.hold;
+      const duration = 900;
+      const start = performance.now() - initialHold * duration;
+
+      const step = (now: number) => {
+        const p = Math.min(1, (now - start) / duration);
+        holdMV.set(p);
+        ignitionStateRef.current.hold = p;
+        ignitionStateRef.current.spiral = p * 0.16;
+
+        const bucket = Math.floor(p * 5);
+        if (bucket > lastShimmerBucket.current && p < 0.98) {
+          lastShimmerBucket.current = bucket;
+          haptics.holdStep(p);
+          soundEngine.playIgnitionShimmer(p);
+        }
+
+        if (p >= 1) {
+          holdRafRef.current = null;
+          startIgnitionSequence();
+          return;
+        }
+        holdRafRef.current = requestAnimationFrame(step);
+      };
+
+      holdRafRef.current = requestAnimationFrame(step);
+    },
+    [holdMV, startIgnitionSequence]
+  );
 
   const cancelHoldIgnite = useCallback(() => {
     if (ignitionStateRef.current.phase !== "prelude") return;
@@ -331,31 +343,28 @@ export function App() {
     }
     setIsHoldingIgnite(false);
 
-    // Decadimento morbido verso 0 invece di scattare
+    // Decadimento morbido C² sincronizzato tra anello SVG e spirale 3D
     const fromHold = ignitionStateRef.current.hold;
     if (fromHold <= 0.005) {
+      holdDecayAnimRef.current?.stop();
+      holdDecayAnimRef.current = null;
       holdMV.set(0);
       ignitionStateRef.current.hold = 0;
       ignitionStateRef.current.spiral = 0;
       return;
     }
 
-    animate(holdMV, 0, { duration: 0.32, ease: [0.22, 1, 0.36, 1] });
-    const startDecay = performance.now();
-    const decayDur = 320;
-    const stepDecay = (now: number) => {
-      if (ignitionStateRef.current.phase !== "prelude") return;
-      const t = Math.min(1, (now - startDecay) / decayDur);
-      const val = fromHold * (1 - t);
-      ignitionStateRef.current.hold = val;
-      ignitionStateRef.current.spiral = val * 0.16;
-      if (t < 1) {
-        decayRafRef.current = requestAnimationFrame(stepDecay);
-      } else {
-        decayRafRef.current = null;
-      }
-    };
-    decayRafRef.current = requestAnimationFrame(stepDecay);
+    holdDecayAnimRef.current?.stop();
+    holdDecayAnimRef.current = animate(holdMV, 0, {
+      duration: 0.34,
+      ease: [0.22, 1, 0.36, 1],
+      onUpdate: (val) => {
+        if (ignitionStateRef.current.phase === "prelude") {
+          ignitionStateRef.current.hold = val;
+          ignitionStateRef.current.spiral = val * 0.16;
+        }
+      },
+    });
   }, [holdMV]);
 
   const handleMarkOpened = useCallback((card: BigliettoFamiglia) => {
@@ -435,7 +444,7 @@ export function App() {
                 onPointerDown={beginHoldIgnite}
                 onPointerUp={cancelHoldIgnite}
                 onPointerCancel={cancelHoldIgnite}
-                onPointerLeave={cancelHoldIgnite}
+                onLostPointerCapture={cancelHoldIgnite}
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                     e.preventDefault();
@@ -443,11 +452,8 @@ export function App() {
                     startIgnitionSequence();
                   }
                 }}
-                animate={
-                  isHoldingIgnite
-                    ? { scale: 0.94 }
-                    : { scale: [1, 1.04, 1], transition: { repeat: Infinity, duration: 2.8, ease: "easeInOut" } }
-                }
+                animate={{ scale: isHoldingIgnite ? 0.93 : 1 }}
+                transition={{ type: "spring", stiffness: 340, damping: 24 }}
                 aria-label="Tieni premuto per accendere l'albero"
                 className="relative w-24 h-24 rounded-full grid place-items-center touch-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0d797]"
               >
@@ -469,9 +475,21 @@ export function App() {
                   />
                 </svg>
 
-                <span className="w-14 h-14 rounded-full grid place-items-center bg-[radial-gradient(circle,rgba(245,217,142,0.28)_0%,rgba(12,26,20,0.72)_72%)] border border-[#e7ca87]/55 shadow-[0_0_28px_rgba(240,215,151,0.28)]">
+                <motion.span
+                  animate={
+                    isHoldingIgnite
+                      ? { scale: 1 }
+                      : { scale: [1, 1.055, 1] }
+                  }
+                  transition={
+                    isHoldingIgnite
+                      ? { duration: 0.2 }
+                      : { repeat: Infinity, duration: 2.8, ease: "easeInOut" }
+                  }
+                  className="w-14 h-14 rounded-full grid place-items-center bg-[radial-gradient(circle,rgba(245,217,142,0.28)_0%,rgba(12,26,20,0.72)_72%)] border border-[#e7ca87]/55 shadow-[0_0_28px_rgba(240,215,151,0.28)]"
+                >
                   <SparklesIcon className="w-5 h-5 text-[#f5d98e]" />
-                </span>
+                </motion.span>
               </motion.button>
 
               <p className="font-serif-luxury italic text-[1.08rem] text-[#f4ebd8]/85 text-center drop-shadow">

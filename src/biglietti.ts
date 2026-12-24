@@ -31,7 +31,7 @@ export const NATALE_CONFIG: NataleConfig = {
   titolo: "Sotto l'Albero",
   sottotitolo: "Ruota o zooma l'albero e tocca il tuo nome",
   data: "Vigilia di Natale · 2026",
-  firma: "Con affetto, Matteo",
+  firma: "Con affetto, Giuseppe",
   suoniAttiviDefault: true,
 
   BIGLIETTI: [

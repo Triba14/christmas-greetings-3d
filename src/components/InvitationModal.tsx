@@ -127,8 +127,9 @@ export function InvitationModal({
   const cardScale = useTransform(openT, (t) => 0.74 + 0.26 * smootherstep(t, 0.22, 0.98));
   const cardClip = useTransform(openT, (t) => {
     const topPct = 14 * (1 - smootherstep(t, 0.08, 0.28));
-    const bottomPct = 54 * (1 - smootherstep(t, 0.22, 0.84));
-    const padPct = 12 * smootherstep(t, 0.22, 0.52);
+    const bottomPct =
+      54 * (1 - smootherstep(t, 0.22, 0.78)) - 22 * smootherstep(t, 0.62, 0.96);
+    const padPct = 14 * smootherstep(t, 0.22, 0.56);
     return `inset(${topPct - padPct}% ${-padPct}% ${bottomPct}% ${-padPct}% round 6px)`;
   });
   const bodyOpacity = useTransform(openT, (t) => smootherstep(t, 0.56, 0.94));
@@ -372,8 +373,8 @@ export function InvitationModal({
             y: envY,
             scale: envScale,
             opacity: envOpacity,
-            rotateX: hasOpened ? 0 : rotateX,
-            rotateY: hasOpened ? 0 : rotateY,
+            rotateX,
+            rotateY,
             willChange: "transform, opacity",
           }}
           className={`${envelopeBoxClass} z-10`}
@@ -470,11 +471,15 @@ export function InvitationModal({
                     className="mt-auto w-full flex flex-col items-center pt-1"
                   >
                     <motion.div
-                      initial={{ clipPath: "inset(0 100% 0 0)" }}
-                      animate={isReading ? { clipPath: "inset(0 0% 0 0)" } : { clipPath: "inset(0 100% 0 0)" }}
+                      initial={{ clipPath: "inset(-18% 100% -28% 0)" }}
+                      animate={
+                        isReading
+                          ? { clipPath: "inset(-18% 0% -28% 0)" }
+                          : { clipPath: "inset(-18% 100% -28% 0)" }
+                      }
                       transition={{ duration: 1.15, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <span className="inline-block font-script-luxury text-[clamp(1.8rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2">
+                      <span className="inline-block font-script-luxury text-[clamp(1.8rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2 py-1">
                         {signature}
                       </span>
                     </motion.div>
@@ -601,8 +606,8 @@ export function InvitationModal({
             y: envY,
             scale: envScale,
             opacity: envOpacity,
-            rotateX: hasOpened ? 0 : rotateX,
-            rotateY: hasOpened ? 0 : rotateY,
+            rotateX,
+            rotateY,
             willChange: "transform, opacity",
           }}
           className={`fixed inset-0 m-auto w-[min(90vw,380px)] h-[min(62vw,256px)] z-30 touch-none select-none ${
@@ -670,8 +675,8 @@ export function InvitationModal({
             y: envY,
             scale: envScale,
             opacity: envOpacity,
-            rotateX: hasOpened ? 0 : rotateX,
-            rotateY: hasOpened ? 0 : rotateY,
+            rotateX,
+            rotateY,
             zIndex: flapBehind ? 15 : 35,
             willChange: "transform, opacity",
           }}
@@ -724,8 +729,8 @@ export function InvitationModal({
             y: envY,
             scale: envScale,
             opacity: envOpacity,
-            rotateX: hasOpened ? 0 : rotateX,
-            rotateY: hasOpened ? 0 : rotateY,
+            rotateX,
+            rotateY,
             willChange: "transform, opacity",
           }}
           className="fixed inset-0 m-auto w-[min(90vw,380px)] h-[min(62vw,256px)] z-40 pointer-events-none"
@@ -750,15 +755,6 @@ export function InvitationModal({
               }
             }}
             style={{ scale: sealScale, opacity: sealOpacity }}
-            animate={
-              isPressing
-                ? {
-                    scale: 0.95,
-                    rotate: [0, -1.5, 1.5, -1, 0],
-                    transition: { repeat: Infinity, duration: 0.2 },
-                  }
-                : undefined
-            }
             className={`absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2 w-[78px] h-[78px] grid place-items-center touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0d797] rounded-full ${
               hasOpened ? "pointer-events-none" : "pointer-events-auto cursor-pointer"
             }`}
@@ -781,7 +777,23 @@ export function InvitationModal({
               />
             </svg>
 
-            <span
+            <motion.span
+              animate={
+                isPressing
+                  ? {
+                      scale: 0.94,
+                      rotate: [0, -1.4, 1.4, -0.9, 0],
+                      transition: {
+                        scale: { duration: 0.14 },
+                        rotate: { repeat: Infinity, duration: 0.22 },
+                      },
+                    }
+                  : {
+                      scale: 1,
+                      rotate: 0,
+                      transition: { duration: 0.18 },
+                    }
+              }
               className="relative w-[58px] h-[58px] grid place-items-center shadow-[0_8px_18px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.24),inset_0_-4px_8px_rgba(0,0,0,0.45)]"
               style={{
                 background: sealColor,
@@ -792,7 +804,7 @@ export function InvitationModal({
               <span className="relative font-serif-luxury text-[1.55rem] font-semibold text-[#fff2d6]/92 drop-shadow">
                 {(card.iniziale || card.nome.slice(0, 1)).toUpperCase()}
               </span>
-            </span>
+            </motion.span>
           </motion.button>
 
           {/* 18 Scintille dorate allo schiudersi */}
