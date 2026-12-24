@@ -3083,8 +3083,51 @@ function OrnamentLabelProjector({
 }
 
 // ============================================================================
-// Feature #4: Scia Magica 3D di Polvere d'Oro al Tocco (MagicStardustTrail)
+// Feature #4: Scia Cinema Nastro di Seta d'Oro + Pulviscolo (MagicStardustTrail)
 // ============================================================================
+const RIBBON_VERTEX = /* glsl */ `
+  attribute float aLife;
+  varying vec2 vUv;
+  varying float vLife;
+
+  void main() {
+    vUv = uv;
+    vLife = aLife;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RIBBON_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vLife;
+
+  void main() {
+    if (vLife <= 0.005) discard;
+    // Sezione trasversale setosa: filo centrale luminoso + alone champagne soffuso
+    float crossDist = abs(vUv.y - 0.5) * 2.0;
+    float core = exp(-crossDist * crossDist * 14.0);
+    float silkHalo = pow(max(0.0, 1.0 - crossDist), 2.6) * 0.42;
+
+    // Rastremazione elegante testa e coda lungo il nastro
+    float headFade = smoothstep(0.0, 0.1, vUv.x);
+    float tailFade = pow(max(0.0, 1.0 - vUv.x), 1.65);
+
+    // Leggero respiro luminoso lungo la seta (come filo d'oro a lume di candela)
+    float shimmer = 0.84 + 0.16 * sin(vUv.x * 16.0 - uTime * 6.5);
+
+    vec3 ivoryCore = vec3(1.48, 1.32, 0.96);
+    vec3 champagneGold = vec3(1.18, 0.9, 0.44);
+    vec3 deepAmber = vec3(0.78, 0.48, 0.16);
+    vec3 col = mix(deepAmber, champagneGold, smoothstep(0.0, 0.55, vLife));
+    col = mix(col, ivoryCore, core * 0.72);
+
+    float alpha = (core * 0.78 + silkHalo) * headFade * tailFade * pow(vLife, 1.25) * shimmer * 0.78;
+    if (alpha <= 0.004) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
 const TRAIL_VERTEX = /* glsl */ `
   uniform float uPixelRatio;
   attribute float aSize;
@@ -3094,7 +3137,7 @@ const TRAIL_VERTEX = /* glsl */ `
   void main() {
     vAlpha = aAlpha;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * uPixelRatio * (120.0 / max(0.5, -mvPos.z));
+    gl_PointSize = aSize * uPixelRatio * (108.0 / max(0.5, -mvPos.z));
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -3103,27 +3146,84 @@ const TRAIL_FRAGMENT = /* glsl */ `
   varying float vAlpha;
 
   void main() {
-    if (vAlpha <= 0.01) discard;
-    float d = length(gl_PointCoord - vec2(0.5));
+    if (vAlpha <= 0.008) discard;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
     if (d > 0.5) discard;
-    float soft = pow(1.0 - d * 2.0, 2.4);
-    vec3 gold = vec3(1.15, 0.9, 0.44);
-    gl_FragColor = vec4(gold, soft * vAlpha);
+    float core = exp(-d * 10.0);
+    float ray = (exp(-abs(p.y) * 24.0) * exp(-abs(p.x) * 5.0) + exp(-abs(p.x) * 24.0) * exp(-abs(p.y) * 5.0)) * 0.35;
+    vec3 gold = vec3(1.22, 0.96, 0.52);
+    gl_FragColor = vec4(gold, (core * 0.75 + ray) * vAlpha);
   }
 `;
 
 function MagicStardustTrail({ active }: { active: boolean }) {
-  const count = 150;
+  const ribbonSegments = 38;
+  const ribbonMaxAge = 0.58;
+  const moteCount = 64;
   const { camera, gl } = useThree();
   const lightRef = useRef<THREE.PointLight>(null);
 
+  // Geometria dinamica del nastro calligrafico 3D (single draw call)
+  const {
+    ribbonGeo,
+    ribbonPositions,
+    ribbonLives,
+    ribbonUniforms,
+    spinePoints,
+    spineAges,
+    spineWidths,
+  } = useMemo(() => {
+    const vertCount = ribbonSegments * 2;
+    const pos = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const lvs = new Float32Array(vertCount);
+    const indices: number[] = [];
+
+    for (let i = 0; i < ribbonSegments; i++) {
+      const u = i / (ribbonSegments - 1);
+      uvs[i * 4] = u;
+      uvs[i * 4 + 1] = 0;
+      uvs[i * 4 + 2] = u;
+      uvs[i * 4 + 3] = 1;
+      if (i < ribbonSegments - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    g.setAttribute("aLife", new THREE.BufferAttribute(lvs, 1));
+    g.setIndex(indices);
+
+    const pts = Array.from({ length: ribbonSegments }, () => new THREE.Vector3());
+    const ages = new Float32Array(ribbonSegments).fill(ribbonMaxAge + 1);
+    const widths = new Float32Array(ribbonSegments).fill(0.03);
+
+    return {
+      ribbonGeo: g,
+      ribbonPositions: pos,
+      ribbonLives: lvs,
+      ribbonUniforms: { uTime: { value: 0 } },
+      spinePoints: pts,
+      spineAges: ages,
+      spineWidths: widths,
+    };
+  }, []);
+
+  // Pulviscolo finissimo in foglia d'oro che si stacca dal nastro
   const { geo, positions, alphas, sizes, velocities, lives, uniforms } = useMemo(() => {
     const g = new THREE.BufferGeometry();
-    const pos = new Float32Array(count * 3);
-    const alp = new Float32Array(count);
-    const sz = new Float32Array(count);
-    const vel = new Float32Array(count * 3);
-    const lv = new Float32Array(count);
+    const pos = new Float32Array(moteCount * 3);
+    const alp = new Float32Array(moteCount);
+    const sz = new Float32Array(moteCount);
+    const vel = new Float32Array(moteCount * 3);
+    const lv = new Float32Array(moteCount);
 
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
@@ -3144,18 +3244,26 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 
   const cursorIdx = useRef(0);
   const lastMoveTime = useRef(0);
-  const lastWorldPoint = useRef(new THREE.Vector3(0, 0, 2));
+  const lastMoteSpawn = useRef(0);
+  const pointerActive = useRef(false);
+  const hasPointerPos = useRef(false);
+  const targetPoint = useRef(new THREE.Vector3(0, 0, 2));
+  const smoothHead = useRef(new THREE.Vector3(0, 0, 2));
+
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const ndc = useMemo(() => new THREE.Vector2(), []);
   const plane = useMemo(() => new THREE.Plane(), []);
   const planeNormal = useMemo(() => new THREE.Vector3(), []);
   const planePoint = useMemo(() => new THREE.Vector3(), []);
   const hitPoint = useMemo(() => new THREE.Vector3(), []);
+  const tmpTangent = useMemo(() => new THREE.Vector3(), []);
+  const tmpView = useMemo(() => new THREE.Vector3(), []);
+  const tmpSide = useMemo(() => new THREE.Vector3(), []);
 
   useEffect(() => {
     const domEl = gl.domElement;
-    const onPointerMove = (e: PointerEvent) => {
-      if (!active) return;
+
+    const projectPointer = (e: PointerEvent): boolean => {
       const rect = domEl.getBoundingClientRect();
       ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -3166,47 +3274,179 @@ function MagicStardustTrail({ active }: { active: boolean }) {
       plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
 
       raycaster.setFromCamera(ndc, camera);
-      if (raycaster.ray.intersectPlane(plane, hitPoint)) {
-        lastWorldPoint.current.copy(hitPoint);
-        lastMoveTime.current = performance.now();
+      return Boolean(raycaster.ray.intersectPlane(plane, hitPoint));
+    };
 
-        for (let k = 0; k < 3; k++) {
-          const i = cursorIdx.current % count;
-          cursorIdx.current++;
-          positions[i * 3] = hitPoint.x + (Math.random() - 0.5) * 0.09;
-          positions[i * 3 + 1] = hitPoint.y + (Math.random() - 0.5) * 0.09;
-          positions[i * 3 + 2] = hitPoint.z + (Math.random() - 0.5) * 0.09;
-
-          velocities[i * 3] = (Math.random() - 0.5) * 0.25;
-          velocities[i * 3 + 1] = 0.06 + Math.random() * 0.14;
-          velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.25;
-
-          lives[i] = 1.0;
-          alphas[i] = 0.58;
-          sizes[i] = 0.7 + Math.random() * 0.65;
-        }
+    const resetRibbonAt = (pt: THREE.Vector3) => {
+      smoothHead.current.copy(pt);
+      targetPoint.current.copy(pt);
+      for (let i = 0; i < ribbonSegments; i++) {
+        spinePoints[i].copy(pt);
+        spineAges[i] = ribbonMaxAge + 1;
+        spineWidths[i] = 0.028;
       }
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      if (!active || !projectPointer(e)) return;
+      const now = performance.now();
+      const stale = !hasPointerPos.current || now - lastMoveTime.current > 240;
+
+      if (stale) {
+        resetRibbonAt(hitPoint);
+      } else {
+        targetPoint.current.copy(hitPoint);
+      }
+
+      hasPointerPos.current = true;
+      pointerActive.current = true;
+      lastMoveTime.current = now;
+    };
+
+    const onPointerLeave = () => {
+      pointerActive.current = false;
+    };
+
     domEl.addEventListener("pointermove", onPointerMove, { passive: true });
-    return () => domEl.removeEventListener("pointermove", onPointerMove);
-  }, [active, camera, gl, hitPoint, lives, ndc, plane, planeNormal, planePoint, positions, raycaster, sizes, velocities, alphas]);
+    domEl.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    return () => {
+      domEl.removeEventListener("pointermove", onPointerMove);
+      domEl.removeEventListener("pointerleave", onPointerLeave);
+    };
+  }, [
+    active,
+    camera,
+    gl,
+    hitPoint,
+    ndc,
+    plane,
+    planeNormal,
+    planePoint,
+    raycaster,
+    spineAges,
+    spinePoints,
+    spineWidths,
+  ]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    const now = performance.now();
+    ribbonUniforms.uTime.value = t;
 
-    for (let i = 0; i < count; i++) {
+    const recentlyMoved = active && pointerActive.current && now - lastMoveTime.current < 160;
+
+    // Invecchia tutti i nodi del nastro e aggiungi un leggero respiro ascendente
+    for (let i = 0; i < ribbonSegments; i++) {
+      spineAges[i] += dt;
+      if (spineAges[i] < ribbonMaxAge) {
+        spinePoints[i].y += dt * 0.045;
+      }
+    }
+
+    if (recentlyMoved) {
+      const prevX = smoothHead.current.x;
+      const prevY = smoothHead.current.y;
+      const prevZ = smoothHead.current.z;
+      smoothHead.current.lerp(targetPoint.current, damp(26, delta));
+      const moveDist = Math.hypot(
+        smoothHead.current.x - prevX,
+        smoothHead.current.y - prevY,
+        smoothHead.current.z - prevZ
+      );
+
+      if (moveDist > 0.008) {
+        // Fai scorrere la spina del nastro come seta fluida
+        for (let i = ribbonSegments - 1; i > 0; i--) {
+          spinePoints[i].copy(spinePoints[i - 1]);
+          spineAges[i] = spineAges[i - 1];
+          spineWidths[i] = spineWidths[i - 1];
+        }
+        spinePoints[0].copy(smoothHead.current);
+        spineAges[0] = 0;
+        // Larghezza calligrafica sottilissima sensibile alla velocità
+        spineWidths[0] = THREE.MathUtils.clamp(0.022 + moveDist * 0.14, 0.022, 0.056);
+
+        // Stacca un solo micro-pulviscolo dorato ogni ~32ms (elegante, mai rumoroso)
+        if (now - lastMoteSpawn.current > 32) {
+          lastMoteSpawn.current = now;
+          const i = cursorIdx.current % moteCount;
+          cursorIdx.current++;
+          positions[i * 3] = smoothHead.current.x + (Math.random() - 0.5) * 0.06;
+          positions[i * 3 + 1] = smoothHead.current.y + (Math.random() - 0.5) * 0.06;
+          positions[i * 3 + 2] = smoothHead.current.z + (Math.random() - 0.5) * 0.04;
+
+          velocities[i * 3] = (Math.random() - 0.5) * 0.14;
+          velocities[i * 3 + 1] = 0.05 + Math.random() * 0.09;
+          velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.12;
+
+          lives[i] = 1.0;
+          alphas[i] = 0.56;
+          sizes[i] = 0.55 + Math.random() * 0.55;
+        }
+      }
+    }
+
+    // Ricostruisci i vertici del nastro orientati verso la camera (billboarded silk strip)
+    for (let i = 0; i < ribbonSegments; i++) {
+      const pt = spinePoints[i];
+      const life = active ? THREE.MathUtils.clamp(1 - spineAges[i] / ribbonMaxAge, 0, 1) : 0;
+
+      if (i === 0) {
+        tmpTangent.subVectors(spinePoints[0], spinePoints[1]);
+      } else if (i === ribbonSegments - 1) {
+        tmpTangent.subVectors(spinePoints[i - 1], spinePoints[i]);
+      } else {
+        tmpTangent.subVectors(spinePoints[i - 1], spinePoints[i + 1]);
+      }
+      if (tmpTangent.lengthSq() < 1e-6) {
+        tmpTangent.set(1, 0, 0);
+      } else {
+        tmpTangent.normalize();
+      }
+
+      tmpView.subVectors(camera.position, pt).normalize();
+      tmpSide.crossVectors(tmpTangent, tmpView);
+      if (tmpSide.lengthSq() < 1e-6) {
+        tmpSide.set(0, 1, 0);
+      } else {
+        tmpSide.normalize();
+      }
+
+      const u = i / (ribbonSegments - 1);
+      const taper = Math.sin(u * Math.PI);
+      const halfW = spineWidths[i] * (0.28 + 0.72 * taper) * Math.pow(life, 0.75);
+
+      const vi = i * 6;
+      ribbonPositions[vi] = pt.x + tmpSide.x * halfW;
+      ribbonPositions[vi + 1] = pt.y + tmpSide.y * halfW;
+      ribbonPositions[vi + 2] = pt.z + tmpSide.z * halfW;
+      ribbonPositions[vi + 3] = pt.x - tmpSide.x * halfW;
+      ribbonPositions[vi + 4] = pt.y - tmpSide.y * halfW;
+      ribbonPositions[vi + 5] = pt.z - tmpSide.z * halfW;
+
+      ribbonLives[i * 2] = life;
+      ribbonLives[i * 2 + 1] = life;
+    }
+
+    ribbonGeo.attributes.position.needsUpdate = true;
+    ribbonGeo.attributes.aLife.needsUpdate = true;
+
+    // Aggiorna pulviscolo in foglia d'oro
+    const drag = Math.exp(-dt * 2.1);
+    for (let i = 0; i < moteCount; i++) {
       if (lives[i] <= 0) {
         alphas[i] = 0;
         continue;
       }
-      lives[i] -= dt * 0.78;
-      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 3 + i) * 0.002;
+      lives[i] = Math.max(0, lives[i] - dt * 0.72);
+      velocities[i * 3] *= drag;
+      velocities[i * 3 + 1] = velocities[i * 3 + 1] * drag - dt * 0.04;
+      velocities[i * 3 + 2] *= drag;
+      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 2.4 + i) * 0.0012;
       positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
       positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
-      velocities[i * 3 + 1] -= dt * 0.26;
-      alphas[i] = Math.max(0, lives[i] * 0.55);
+      alphas[i] = Math.pow(lives[i], 1.45) * 0.56;
     }
 
     geo.attributes.position.needsUpdate = true;
@@ -3214,11 +3454,10 @@ function MagicStardustTrail({ active }: { active: boolean }) {
     geo.attributes.aSize.needsUpdate = true;
 
     if (lightRef.current) {
-      const recentlyMoved = active && performance.now() - lastMoveTime.current < 260;
-      lightRef.current.position.lerp(lastWorldPoint.current, damp(15, delta));
+      lightRef.current.position.lerp(smoothHead.current, damp(16, delta));
       lightRef.current.intensity = THREE.MathUtils.lerp(
         lightRef.current.intensity,
-        recentlyMoved ? 0.65 : 0,
+        recentlyMoved ? 0.72 : 0,
         damp(9, delta)
       );
     }
@@ -3226,7 +3465,18 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 
   return (
     <group>
-      <pointLight ref={lightRef} color="#ffd982" distance={2.3} decay={2} intensity={0} />
+      <pointLight ref={lightRef} color="#ffe4a3" distance={2.4} decay={2} intensity={0} />
+      <mesh geometry={ribbonGeo} frustumCulled={false}>
+        <shaderMaterial
+          vertexShader={RIBBON_VERTEX}
+          fragmentShader={RIBBON_FRAGMENT}
+          uniforms={ribbonUniforms}
+          transparent
+          depthWrite={false}
+          side={THREE.DoubleSide}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
       <points geometry={geo} frustumCulled={false}>
         <shaderMaterial
           vertexShader={TRAIL_VERTEX}
