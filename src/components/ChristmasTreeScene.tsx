@@ -3722,31 +3722,35 @@ const SNOW_VERTEX = /* glsl */ `
   attribute float aSize;
   attribute float aPhase;
   varying float vAlpha;
+  varying float vDepth;
 
   void main() {
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     float dist = max(1.2, -mvPos.z);
-    // Fade morbido ai bordi superiore e inferiore del volume neve
-    float yFade = smoothstep(-3.8, -2.5, position.y) * (1.0 - smoothstep(4.2, 5.4, position.y));
-    float twinkle = 0.78 + 0.22 * sin(uTime * 2.4 + aPhase);
-    vAlpha = uOpacity * yFade * twinkle * smoothstep(18.0, 4.0, dist);
-    gl_PointSize = aSize * uPixelRatio * (118.0 / dist);
+    float yFade = smoothstep(-3.8, -2.2, position.y) * (1.0 - smoothstep(4.4, 5.6, position.y));
+    float twinkle = 0.84 + 0.16 * sin(uTime * 2.8 + aPhase);
+    vDepth = smoothstep(14.0, 4.0, dist);
+    vAlpha = uOpacity * yFade * twinkle * (0.45 + 0.55 * vDepth);
+    gl_PointSize = aSize * uPixelRatio * (265.0 / dist);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
 
 const SNOW_FRAGMENT = /* glsl */ `
   varying float vAlpha;
+  varying float vDepth;
 
   void main() {
     if (vAlpha <= 0.005) discard;
-    float d = length(gl_PointCoord - vec2(0.5));
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
     if (d > 0.5) discard;
-    // Bokeh morbido cinematografico (zero pixel duri)
-    float softDisc = pow(max(0.0, 1.0 - d * 2.0), 1.85);
-    float core = exp(-d * 7.5) * 0.45;
-    vec3 snowCol = vec3(0.95, 0.97, 1.02);
-    gl_FragColor = vec4(snowCol, (softDisc * 0.72 + core) * vAlpha);
+    // Fiocco soffice bokeh: centro bianco-ghiaccio luminoso + alone morbido
+    float disc = smoothstep(0.5, 0.12, d);
+    float core = exp(-d * 6.5) * 0.65;
+    vec3 snowCol = mix(vec3(0.88, 0.94, 1.05), vec3(1.18, 1.24, 1.35), vDepth);
+    float alpha = (disc * 0.78 + core) * vAlpha;
+    gl_FragColor = vec4(snowCol, alpha);
   }
 `;
 
@@ -3757,7 +3761,7 @@ function CinematicSnowfall({
   active: boolean;
   gustNonce: number;
 }) {
-  const count = 420;
+  const count = 680;
   const activeMixRef = useRef(0);
   const gustEnergyRef = useRef(0);
   const lastGustNonceRef = useRef(gustNonce);
@@ -3770,15 +3774,16 @@ function CinematicSnowfall({
     const rad = new Float32Array(count);
 
     for (let i = 0; i < count; i++) {
-      const r = 1.2 + Math.pow(Math.random(), 0.7) * 6.4;
+      // Distribuzione tridimensionale anche davanti all'albero per parallasse cinematografica
+      const r = 0.9 + Math.pow(Math.random(), 0.72) * 5.8;
       const theta = Math.random() * Math.PI * 2;
       pos[i * 3] = Math.cos(theta) * r;
-      pos[i * 3 + 1] = -3.6 + Math.random() * 9.0;
+      pos[i * 3 + 1] = -3.6 + Math.random() * 9.2;
       pos[i * 3 + 2] = Math.sin(theta) * r;
 
-      sz[i] = 0.55 + Math.pow(Math.random(), 1.6) * 1.45;
+      sz[i] = 0.75 + Math.pow(Math.random(), 1.45) * 1.95;
       ph[i] = Math.random() * Math.PI * 2;
-      spd[i] = 0.34 + Math.random() * 0.52;
+      spd[i] = 0.68 + Math.random() * 0.72;
       rad[i] = r;
     }
 
@@ -3811,14 +3816,14 @@ function CinematicSnowfall({
       gustEnergyRef.current = 1.0;
     }
 
-    gustEnergyRef.current = Math.max(0, gustEnergyRef.current - dt * 0.34);
+    gustEnergyRef.current = Math.max(0, gustEnergyRef.current - dt * 0.32);
     const targetMix = active ? 1 : 0;
-    activeMixRef.current = THREE.MathUtils.lerp(activeMixRef.current, targetMix, damp(2.6, dt));
-    uniforms.uOpacity.value = activeMixRef.current * (0.76 + gustEnergyRef.current * 0.22);
+    activeMixRef.current = THREE.MathUtils.lerp(activeMixRef.current, targetMix, damp(3.2, dt));
+    uniforms.uOpacity.value = activeMixRef.current * (0.92 + gustEnergyRef.current * 0.18);
 
     if (activeMixRef.current < 0.005) return;
 
-    const swirl = gustEnergyRef.current * 1.85;
+    const swirl = gustEnergyRef.current * 2.2;
     for (let i = 0; i < count; i++) {
       const ix = i * 3;
       let x = positions[ix];
@@ -3826,25 +3831,25 @@ function CinematicSnowfall({
       let z = positions[ix + 2];
       const ph = phases[i];
 
-      // Caduta soffice + leggera brezza sinuosa + vortice snowglobe allo scuotimento
-      y -= speeds[i] * dt * (1.0 - gustEnergyRef.current * 0.35);
-      x += Math.sin(t * 0.75 + ph) * 0.16 * dt;
-      z += Math.cos(t * 0.65 + ph * 1.3) * 0.16 * dt;
+      // Caduta nevosa ben leggibile + oscillazione laterale + vortice snowglobe allo scuotimento
+      y -= speeds[i] * dt * (1.0 - gustEnergyRef.current * 0.3);
+      x += Math.sin(t * 0.95 + ph) * 0.28 * dt;
+      z += Math.cos(t * 0.8 + ph * 1.3) * 0.24 * dt;
 
       if (swirl > 0.01) {
-        const ang = swirl * dt * (0.45 + 0.55 * (1.0 / Math.max(1.2, radii[i] * 0.35)));
+        const ang = swirl * dt * (0.5 + 0.55 * (1.0 / Math.max(1.1, radii[i] * 0.35)));
         const ca = Math.cos(ang);
         const sa = Math.sin(ang);
         const nx = x * ca - z * sa;
         const nz = x * sa + z * ca;
         x = nx;
         z = nz;
-        y += Math.sin(t * 2.5 + ph) * gustEnergyRef.current * 0.38 * dt;
+        y += Math.sin(t * 2.8 + ph) * gustEnergyRef.current * 0.45 * dt;
       }
 
       if (y < -3.7) {
-        y = 5.3 + Math.random() * 0.4;
-      } else if (y > 5.7) {
+        y = 5.4 + Math.random() * 0.4;
+      } else if (y > 5.8) {
         y = -3.4;
       }
 
@@ -3864,7 +3869,7 @@ function CinematicSnowfall({
         uniforms={uniforms}
         transparent
         depthWrite={false}
-        blending={THREE.AdditiveBlending}
+        blending={THREE.NormalBlending}
       />
     </points>
   );
