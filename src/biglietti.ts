@@ -104,7 +104,7 @@ export const NATALE_CONFIG: NataleConfig = {
       nome: "Zia Rossana",
       iniziale: "R",
       simbolo: "fiocco",
-      sigillo: "platino",
+      sigillo: "oro",
       saluto: "Cara Zia Rossana,",
       messaggio:
         "Buon Natale zia! Su una cosa ci capiamo sempre al volo: quando si sceglie qualcosa, vale sempre la pena puntare sulle cose belle, senza guardare troppo il cartellino.\n\nTi auguro delle belle feste e un 2027 pieno di belle novità e di ottimi acquisti!",
