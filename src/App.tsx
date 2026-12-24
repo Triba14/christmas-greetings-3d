@@ -3,8 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Music, RotateCcw, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
 import { NATALE_CONFIG, type BigliettoFamiglia } from "./biglietti";
 import { ChristmasTreeScene, type IgnitionPhase } from "./components/ChristmasTreeScene";
-import { EnvelopeModal } from "./components/EnvelopeModal";
-import { GreetingCardModal } from "./components/GreetingCardModal";
+import { InvitationModal } from "./components/InvitationModal";
 import { soundEngine } from "./lib/sound";
 
 const STORAGE_KEY = "natale_2026_opened_ids_v2";
@@ -31,8 +30,7 @@ export function App() {
   const [ignitionProgress, setIgnitionProgress] = useState<number>(0);
   const [isHoldingIgnite, setIsHoldingIgnite] = useState<boolean>(false);
 
-  const [envelopeCard, setEnvelopeCard] = useState<BigliettoFamiglia | null>(null);
-  const [openCard, setOpenCard] = useState<BigliettoFamiglia | null>(null);
+  const [activeCard, setActiveCard] = useState<BigliettoFamiglia | null>(null);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [macroCardId, setMacroCardId] = useState<string | null>(null);
   const [pendingDeepLinkCard, setPendingDeepLinkCard] = useState<BigliettoFamiglia | null>(null);
@@ -103,7 +101,7 @@ export function App() {
 
     macroTimerRef.current = window.setTimeout(() => {
       macroTimerRef.current = null;
-      setEnvelopeCard(card);
+      setActiveCard(card);
     }, 620);
   }, []);
 
@@ -122,8 +120,7 @@ export function App() {
       window.clearTimeout(macroTimerRef.current);
       macroTimerRef.current = null;
     }
-    setOpenCard(null);
-    setEnvelopeCard(null);
+    setActiveCard(null);
     setMacroCardId(null);
   }, []);
 
@@ -131,13 +128,13 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (openCard || envelopeCard || macroCardId) {
+      if (activeCard || macroCardId) {
         closeAllCardViews();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openCard, envelopeCard, macroCardId, closeAllCardViews]);
+  }, [activeCard, macroCardId, closeAllCardViews]);
 
   // Avvia la spirale d'accensione (2.2s)
   const startIgnitionSequence = useCallback(() => {
@@ -234,14 +231,12 @@ export function App() {
     setHoldProgress(0);
   }, [ignitionPhase]);
 
-  const handleEnvelopeOpened = useCallback((card: BigliettoFamiglia) => {
+  const handleMarkOpened = useCallback((card: BigliettoFamiglia) => {
     setOpenedIds((prev) => {
       const next = new Set(prev);
       next.add(card.id);
       return next;
     });
-    setEnvelopeCard(null);
-    setOpenCard(card);
   }, []);
 
   const handleResetLights = () => {
@@ -270,7 +265,7 @@ export function App() {
     [cards, openedIds]
   );
   const allOpened = cards.length > 0 && openedCount === cards.length;
-  const isModalOpen = Boolean(envelopeCard || openCard);
+  const isModalOpen = Boolean(activeCard);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040c09] select-none">
@@ -507,24 +502,15 @@ export function App() {
         )}
       </AnimatePresence>
 
-      {/* Modali Framer Motion */}
+      {/* Modale Unico Continuo GPU (Busta -> Biglietto) */}
       <AnimatePresence>
-        {envelopeCard && (
-          <EnvelopeModal
-            key={`env-${envelopeCard.id}`}
-            card={envelopeCard}
-            dateLabel={NATALE_CONFIG.data}
-            onClose={closeAllCardViews}
-            onOpened={handleEnvelopeOpened}
-          />
-        )}
-
-        {openCard && (
-          <GreetingCardModal
-            key={`card-${openCard.id}`}
-            card={openCard}
+        {activeCard && (
+          <InvitationModal
+            key={activeCard.id}
+            card={activeCard}
             dateLabel={NATALE_CONFIG.data}
             signature={NATALE_CONFIG.firma}
+            onMarkOpened={handleMarkOpened}
             onClose={closeAllCardViews}
             onNotify={notify}
           />
