@@ -118,7 +118,7 @@ export const NATALE_CONFIG: NataleConfig = {
       saluto: "Caro Zio Giovanni,",
       messaggio:
         "Dopo tutte le sere passate fino a tardi al mercato, a Natale la serranda resta giù e finalmente passi dall'altra parte del bancone: seduto comodo a tavola.\n\nBuon Natale zio, speriamo in un gran 2027... e che il Milan ci faccia arrabbiare un po' meno!",
-      ps: "Niente regali materiali quest'anno: almeno questo è a km 0 e non lo devi caricare in furgone. Per i regali veri speriamo ci pensi il Milan!",
+      ps: "Niente regali materiali quest'anno: almeno questo è a km 0 e non occupa spazio in magazzino. Per i regali veri speriamo ci pensi il Milan!",
     },
     {
       id: "niccolo",
