@@ -104,18 +104,12 @@ export function GreetingCardModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.38 }}
+      transition={{ duration: 0.18 }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <motion.div
-        className="w-full max-w-[440px] flex flex-col items-center gap-4 my-auto"
-        initial={{ y: 28, scale: 0.94, opacity: 0 }}
-        animate={{ y: 0, scale: 1, opacity: 1 }}
-        exit={{ y: 18, scale: 0.95, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 200, damping: 24 }}
-      >
+      <div className="w-full max-w-[440px] flex flex-col items-center gap-4 my-auto">
         <div
           ref={cardRef}
           onPointerMove={handlePointerMove}
@@ -159,9 +153,9 @@ export function GreetingCardModal({
                     {paragraphs.map((p, idx) => (
                       <motion.p
                         key={idx}
-                        initial={{ opacity: 0, y: 6 }}
+                        initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.55, delay: 0.18 + idx * 0.14 }}
+                        transition={{ duration: 0.52, delay: 0.08 + idx * 0.12 }}
                         className={idx === 0 ? "drop-cap-letter" : ""}
                       >
                         {p}
@@ -174,7 +168,7 @@ export function GreetingCardModal({
                     <motion.div
                       initial={{ clipPath: "inset(0 100% 0 0)" }}
                       animate={{ clipPath: "inset(0 0% 0 0)" }}
-                      transition={{ duration: 1.25, delay: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                      transition={{ duration: 1.15, delay: 0.32, ease: [0.22, 1, 0.36, 1] }}
                     >
                       <span className="inline-block font-script-luxury text-[clamp(1.8rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2">
                         {signature}
@@ -189,7 +183,7 @@ export function GreetingCardModal({
                         strokeLinecap="round"
                         initial={{ pathLength: 0 }}
                         animate={{ pathLength: 1 }}
-                        transition={{ duration: 0.95, delay: 1.0, ease: [0.22, 1, 0.36, 1] }}
+                        transition={{ duration: 0.9, delay: 0.82, ease: [0.22, 1, 0.36, 1] }}
                       />
                     </svg>
                   </div>
@@ -247,7 +241,12 @@ export function GreetingCardModal({
         </div>
 
         {/* Barra azioni */}
-        <div className="w-full flex flex-wrap items-center justify-center gap-2.5">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, delay: 0.18 }}
+          className="w-full flex flex-wrap items-center justify-center gap-2.5 h-[42px]"
+        >
           <button
             type="button"
             onClick={onClose}
@@ -277,8 +276,8 @@ export function GreetingCardModal({
             <Download className="w-3.5 h-3.5" />
             <span>{isSaving ? "Preparo..." : "Salva ricordo"}</span>
           </button>
-        </div>
-      </motion.div>
+        </motion.div>
+      </div>
     </motion.div>
   );
 }
