@@ -34,6 +34,23 @@ body,
   font-family: var(--font-sans);
 }
 
+/* Titolo editoriale oro-champagne (stile haute joaillerie) */
+.luxury-gold-title {
+  background: linear-gradient(180deg, #fffdf8 0%, #f7ebd0 48%, #d7b66e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 24px rgba(226, 193, 120, 0.24));
+}
+
+.luxury-silver-title {
+  background: linear-gradient(180deg, #ffffff 0%, #eef2f7 54%, #b9cae0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 26px rgba(145, 180, 218, 0.26));
+}
+
 /* Carta cotone 600gsm */
 .cotton-paper {
   background-color: #faf5ec;

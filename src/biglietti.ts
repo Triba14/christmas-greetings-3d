@@ -37,9 +37,9 @@ export interface NataleConfig {
 }
 
 export const NATALE_CONFIG: NataleConfig = {
-  titolo: "Buon Natale",
+  titolo: "Felice Natale",
   sottotitolo: "Ruota o zooma l'albero e tocca il tuo nome",
-  data: "Vigilia di Natale · 2026",
+  data: "La Nostra Vigilia 2026",
   firma: "Con affetto, Giuseppe",
   suoniAttiviDefault: true,
 
