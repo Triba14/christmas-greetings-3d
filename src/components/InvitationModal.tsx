@@ -152,42 +152,37 @@ export function InvitationModal({
   const cardSheenY = useTransform(
     [sheenOffsetY, openT],
     ([sy, t]) =>
-      Number(sy) +
-      92 * Math.sin(smootherstep(Number(t), 0.18, 0.96) * Math.PI) -
-      24 * (1 - smootherstep(Number(t), 0.18, 0.96))
+      Number(sy) + 56 * Math.sin(smootherstep(Number(t), 0.16, 0.96) * Math.PI)
   );
 
-  // Trasformazioni 100% GPU della Busta (lockstep sub-pixel + arrivo 3D + rinculo fisico)
-  const envY = useTransform(
-    openT,
-    (t) => 82 * smootherstep(t, 0.16, 0.56) + 170 * smootherstep(t, 0.48, 0.9)
-  );
+  // Trasformazioni 100% GPU della Busta (lockstep sub-pixel + arrivo 3D + scorrimento fluido verso il basso)
+  const envY = useTransform(openT, (t) => 470 * smootherstep(t, 0.13, 0.66));
   const envYCombined = useTransform(
     [envY, pullY, introT],
-    ([ey, py, it]) => Number(ey) + Number(py) + (1 - Number(it)) * 24
+    ([ey, py, it]) => Number(ey) + Number(py) + (1 - Number(it)) * 20
   );
-  const envScale = useTransform(openT, (t) => 1 - 0.1 * smootherstep(t, 0.18, 0.9));
+  const envScale = useTransform(openT, (t) => 1 - 0.08 * smootherstep(t, 0.44, 0.84));
   const envScaleCombined = useTransform(
     [envScale, introT],
-    ([es, it]) => Number(es) * (0.89 + 0.11 * Number(it))
+    ([es, it]) => Number(es) * (0.91 + 0.09 * Number(it))
   );
   const envRotateX = useTransform(
     [rotateX, introT, gestureProgress, openT],
     ([rx, it, gp, t]) => {
       const tv = Number(t);
-      const arrival = (1 - Number(it)) * 7.5;
-      const charge = Number(gp) * 3.4 * (1 - smootherstep(tv, 0, 0.16));
-      const recoil = 11.5 * smootherstep(tv, 0.14, 0.84);
+      const arrival = (1 - Number(it)) * 4.5;
+      const charge = Number(gp) * 2.4 * (1 - smootherstep(tv, 0, 0.15));
+      const recoil = 6.5 * smootherstep(tv, 0.16, 0.76);
       return Number(rx) + arrival + charge + recoil;
     }
   );
-  const envOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.54, 0.88));
-  const chromeOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.18));
+  const envOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.46, 0.76));
+  const chromeOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.16));
 
-  // Lembo 3D a doppia faccia: scatto rapido di rilascio ceralacca + riflesso oro 24k
+  // Lembo 3D a doppia faccia: scatto fluido di rilascio ceralacca + riflesso oro 24k
   const flapRotateX = useTransform(openT, (t) => {
-    const u = Math.max(0, Math.min(1, (t - 0.015) / 0.365));
-    return 180 * (1 - Math.pow(1 - u, 2.75));
+    const u = Math.max(0, Math.min(1, (t - 0.01) / 0.31));
+    return 180 * (1 - Math.pow(1 - u, 2.4));
   });
   const flapZ = useTransform(flapRotateX, (deg) => (deg >= 90 ? 15 : 35));
   const flapOuterShade = useTransform(flapRotateX, [0, 90], [0, 0.22]);
@@ -201,44 +196,44 @@ export function InvitationModal({
   const crackOpacity = useTransform(gestureProgress, [0.1, 0.95], [0, 0.95]);
   const crackLength = useTransform(gestureProgress, [0.08, 0.95], [0, 1]);
 
-  // Unico vero Biglietto su curva di Bézier quadratica continua C² + arco 3D di estrazione
-  const cardZ = useTransform(openT, (t) => (t >= 0.56 ? 45 : 20));
+  // Unico vero Biglietto su curva C² continua senza overshoot né tagli visibili
+  const cardZ = useTransform(openT, (t) => (t >= 0.52 ? 45 : 20));
   const cardY = useTransform(openT, (t) => {
-    const u = smootherstep(t, 0.16, 0.98);
+    const u = smootherstep(t, 0.12, 0.98);
     const oneMinusU = 1 - u;
-    return 142 * oneMinusU * oneMinusU - 430 * u * oneMinusU;
+    return 114 * oneMinusU * oneMinusU - 68 * u * oneMinusU;
   });
   const cardYCombined = useTransform([cardY, pullY, introT], ([cy, py, it]) => {
-    const f = 0.89 + 0.11 * Number(it);
-    return Number(cy) * f + Number(py) + (1 - Number(it)) * 24;
+    const f = 0.91 + 0.09 * Number(it);
+    return Number(cy) * f + Number(py) + (1 - Number(it)) * 20;
   });
-  const cardScale = useTransform(openT, (t) => 0.74 + 0.26 * smootherstep(t, 0.22, 0.98));
+  const cardScale = useTransform(openT, (t) => {
+    const u = smootherstep(t, 0.12, 0.98);
+    return 0.76 + 0.24 * Math.pow(u, 1.85);
+  });
   const cardScaleCombined = useTransform(
     [cardScale, introT],
-    ([cs, it]) => Number(cs) * (0.89 + 0.11 * Number(it))
+    ([cs, it]) => Number(cs) * (0.91 + 0.09 * Number(it))
   );
   const cardRotateX = useTransform(
     [rotateX, introT, gestureProgress, openT],
     ([rx, it, gp, t]) => {
       const tv = Number(t);
-      const arrival = (1 - Number(it)) * 7.5;
-      const charge = Number(gp) * 3.4 * (1 - smootherstep(tv, 0, 0.16));
-      const extractArc =
-        5.5 * smootherstep(tv, 0.04, 0.24) * (1 - smootherstep(tv, 0.24, 0.5)) -
-        5.2 * Math.sin(smootherstep(tv, 0.3, 0.98) * Math.PI);
-      return Number(rx) + arrival + charge + extractArc;
+      const arrival = (1 - Number(it)) * 4.5;
+      const charge = Number(gp) * 2.4 * (1 - smootherstep(tv, 0, 0.15));
+      const extractGlide = -2.8 * Math.sin(smootherstep(tv, 0.2, 0.98) * Math.PI);
+      return Number(rx) + arrival + charge + extractGlide;
     }
   );
   const cardClip = useTransform(openT, (t) => {
-    if (t >= 0.78) return "none";
-    const topPct = 14 * (1 - smootherstep(t, 0.08, 0.28));
-    const bottomPct =
-      54 * (1 - smootherstep(t, 0.22, 0.78)) - 22 * smootherstep(t, 0.62, 0.96);
-    const padPct = 14 * smootherstep(t, 0.22, 0.56);
+    if (t >= 0.38) return "none";
+    const topPct = 6 * (1 - smootherstep(t, 0.02, 0.13));
+    const bottomPct = 48 * (1 - smootherstep(t, 0.2, 0.38));
+    const padPct = 14 * smootherstep(t, 0.12, 0.32);
     return `inset(${topPct - padPct}% ${-padPct}% ${bottomPct}% ${-padPct}%)`;
   });
-  const bodyOpacity = useTransform(openT, (t) => smootherstep(t, 0.56, 0.94));
-  const actionsOpacity = useTransform(openT, (t) => smootherstep(t, 0.72, 1.0));
+  const bodyOpacity = useTransform(openT, (t) => 0.48 + 0.52 * smootherstep(t, 0.16, 0.68));
+  const actionsOpacity = useTransform(openT, (t) => smootherstep(t, 0.7, 1.0));
 
   useMotionValueEvent(openT, "change", (t) => {
     if (t >= 0.22 && !rustle2Played.current) {
@@ -299,12 +294,12 @@ export function InvitationModal({
 
     // Riporta a zero la leggera trazione verso l'alto in continuità C¹ con openT
     pullDecayAnimRef.current = animate(pullY, 0, {
-      duration: 0.32,
+      duration: 0.36,
       ease: [0.22, 1, 0.36, 1],
     });
 
     masterAnimRef.current = animate(openT, 1, {
-      duration: prefersReducedMotion ? 0.9 : 1.58,
+      duration: prefersReducedMotion ? 0.85 : 1.46,
       ease: "linear",
       onComplete: () => {
         setIsReading(true);
@@ -464,7 +459,7 @@ export function InvitationModal({
 
       const sp = Math.min(1, (dy - 4) / 62);
       swipeProgressRef.current = sp;
-      pullY.set(-16 * Math.pow(sp, 0.85));
+      pullY.set(-12 * Math.pow(sp, 0.85));
 
       const combined = Math.max(holdProgressRef.current, sp);
       gestureProgress.set(combined);
