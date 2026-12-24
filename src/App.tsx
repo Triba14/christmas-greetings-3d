@@ -429,12 +429,12 @@ export function App() {
             className="fixed inset-0 z-30 flex flex-col items-center justify-between py-[max(28px,env(safe-area-inset-top))] pb-[max(28px,env(safe-area-inset-bottom))] px-6 pointer-events-none"
           >
             <div className="text-center mt-2">
-              <p className="font-sans-luxury text-[11px] tracking-[0.3em] uppercase text-[#a8c5e0]/80 mb-1.5">
-                {NATALE_CONFIG.data}
-              </p>
-              <h1 className="font-serif-luxury font-medium text-[clamp(2.1rem,6vw,3rem)] leading-[1.05] text-[#f4f1ea] drop-shadow-[0_4px_26px_rgba(125,164,204,0.28)]">
+              <h1 className="font-serif-luxury font-medium text-[clamp(2.2rem,6.5vw,3.15rem)] leading-[1.05] text-[#f4f1ea] drop-shadow-[0_4px_26px_rgba(125,164,204,0.28)]">
                 {NATALE_CONFIG.titolo}
               </h1>
+              <p className="font-sans-luxury text-[11px] tracking-[0.3em] uppercase text-[#a8c5e0]/80 mt-2">
+                {NATALE_CONFIG.data}
+              </p>
             </div>
 
             <div className="flex flex-col items-center gap-4 pointer-events-auto mb-2">
@@ -569,12 +569,12 @@ export function App() {
               transition={{ duration: 0.7 }}
               className="fixed top-0 inset-x-0 z-20 pt-[max(18px,env(safe-area-inset-top))] px-4 text-center pointer-events-none"
             >
-              <p className="font-sans-luxury text-[10.5px] sm:text-[11px] tracking-[0.28em] uppercase text-[#f0d797]/80 mb-1">
-                {NATALE_CONFIG.data}
-              </p>
-              <h1 className="font-serif-luxury font-medium text-[clamp(1.9rem,5.5vw,2.7rem)] leading-[1.06] text-[#fbf4e4] drop-shadow-[0_2px_22px_rgba(240,215,151,0.22)]">
+              <h1 className="font-serif-luxury font-medium text-[clamp(2rem,5.8vw,2.85rem)] leading-[1.04] text-[#fbf4e4] drop-shadow-[0_2px_22px_rgba(240,215,151,0.22)]">
                 {NATALE_CONFIG.titolo}
               </h1>
+              <p className="font-sans-luxury text-[10.5px] sm:text-[11px] tracking-[0.28em] uppercase text-[#f0d797]/80 mt-1.5">
+                {NATALE_CONFIG.data}
+              </p>
               <p className="font-serif-luxury italic text-[clamp(0.95rem,3vw,1.1rem)] text-[#f4ebd8]/75 mt-1">
                 {NATALE_CONFIG.sottotitolo}
               </p>
