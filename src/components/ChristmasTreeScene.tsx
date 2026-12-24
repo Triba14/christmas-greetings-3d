@@ -3508,16 +3508,35 @@ function CameraRig({
   macroPlacement: OrnamentPlacement | null;
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
-  const { camera } = useThree();
+  const { camera, size } = useThree();
+  const aspect = size.width / Math.max(1, size.height);
+  const portraitFactor = THREE.MathUtils.clamp((0.85 - aspect) / 0.4, 0, 1);
+  const preludeR = 10.8 + portraitFactor * 3.1;
+  const litR = 9.7 + portraitFactor * 3.1;
+  const maxZoomDist = 13.8 + portraitFactor * 3.8;
+
   const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const tangent = useMemo(() => new THREE.Vector3(), []);
   const wasMacro = useRef(false);
-  const savedHorizRadiusRef = useRef(9.7);
+  const savedHorizRadiusRef = useRef(litR);
   const savedCamYRef = useRef(0.28);
   const prevPhaseRef = useRef<IgnitionPhase>(ignitionPhase);
   const transitionGoalRef = useRef<{ r: number; y: number } | null>(null);
   const lastRecoilRef = useRef(0);
+  const didInitMobileDistRef = useRef(false);
+
+  // Su telefono verticale (portrait) posiziona subito la camera piu indietro per inquadrare tutto l'albero
+  useEffect(() => {
+    if (didInitMobileDistRef.current) return;
+    didInitMobileDistRef.current = true;
+    const initR = ignitionPhase === "prelude" ? preludeR : litR;
+    const curR = Math.hypot(camera.position.x, camera.position.z) || 1;
+    const scale = initR / curR;
+    camera.position.x *= scale;
+    camera.position.z *= scale;
+    savedHorizRadiusRef.current = litR;
+  }, [camera, ignitionPhase, litR, preludeR]);
 
   useFrame((_, dt) => {
     const controls = controlsRef.current;
@@ -3527,9 +3546,9 @@ function CameraRig({
     if (macroPlacement) {
       if (!wasMacro.current) {
         savedHorizRadiusRef.current = THREE.MathUtils.clamp(
-          Math.hypot(camera.position.x, camera.position.z) || 9.7,
+          Math.hypot(camera.position.x, camera.position.z) || litR,
           4.2,
-          13.8
+          maxZoomDist
         );
         savedCamYRef.current = camera.position.y;
       }
@@ -3575,9 +3594,9 @@ function CameraRig({
     const st = ignitionStateRef.current;
     if (st.phase !== prevPhaseRef.current) {
       if (st.phase === "prelude") {
-        transitionGoalRef.current = { r: 10.8, y: -0.1 };
+        transitionGoalRef.current = { r: preludeR, y: -0.1 };
       } else if (st.phase === "lit" && prevPhaseRef.current === "prelude") {
-        transitionGoalRef.current = { r: 9.7, y: 0.28 };
+        transitionGoalRef.current = { r: litR, y: 0.28 };
       } else {
         transitionGoalRef.current = null;
       }
@@ -3589,7 +3608,7 @@ function CameraRig({
     if (st.phase === "igniting") {
       // Leggera rotazione azimutale fluida e dolly-in durante la salita della spirale
       const angle = Math.atan2(camera.position.x, camera.position.z) + dt * 0.18;
-      const nextR = THREE.MathUtils.lerp(curR, 9.7, damp(2.4, dt));
+      const nextR = THREE.MathUtils.lerp(curR, litR, damp(2.4, dt));
       camera.position.x = Math.sin(angle) * nextR;
       camera.position.z = Math.cos(angle) * nextR;
       camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.28, damp(2.4, dt));
@@ -3642,7 +3661,7 @@ function CameraRig({
       enableZoom={true}
       zoomSpeed={0.85}
       minDistance={4.2}
-      maxDistance={13.8}
+      maxDistance={maxZoomDist}
       enableDamping
       dampingFactor={0.05}
       minPolarAngle={Math.PI * 0.28}
@@ -3755,7 +3774,7 @@ export function ChristmasTreeScene({
           }}
         >
           <color attach="background" args={["#040c09"]} />
-          <fog attach="fog" args={["#040c09", 14.5, 26]} />
+          <fog attach="fog" args={["#040c09", 17.5, 30]} />
 
           <Environment resolution={256} frames={1} environmentIntensity={0.45}>
             <color attach="background" args={["#06130e"]} />
