@@ -84,7 +84,7 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "prugna",
       saluto: "Cara Zia Alessandra,",
       messaggio:
-        "Dopo un anno passato avanti e indietro sul traghetto per Malta tra imbarchi e stress da lavoro, almeno a Natale resta sulla terraferma!\n\nLascia lo stress al porto per qualche giorno e goditi un po' di tregua. Buon Natale zia!",
+        "Dopo un anno passato avanti e indietro sul traghetto per Malta tra imbarchi e stress, almeno a Natale resta sulla terraferma!\n\nLascia il lavoro al porto per qualche giorno e goditi un po' di tregua. Buon Natale zia!",
       ps: "Niente pacchi pesanti quest'anno: regalo 100% digitale, zero valigie e nessun imbarco da gestire!",
     },
     {
