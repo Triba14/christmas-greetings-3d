@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Html, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
+import { Environment, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
 import { Bloom, DepthOfField, EffectComposer, Vignette } from "@react-three/postprocessing";
 import type { DepthOfFieldEffect } from "postprocessing";
 import * as THREE from "three";
@@ -2608,7 +2608,7 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
   const n = cards.length;
   if (n === 0) return [];
 
-  const tierPattern = [0.16, 0.56, 0.3, 0.76, 0.2, 0.64, 0.38, 0.8, 0.46];
+  const tierPattern = [0.22, 0.56, 0.32, 0.76, 0.24, 0.64, 0.38, 0.8, 0.48];
 
   return cards.map((card, i) => {
     const t = n === 1 ? 0.45 : tierPattern[i % tierPattern.length];
@@ -2664,6 +2664,17 @@ const SEAL_JEWEL_COLORS: Record<
     starColor: "text-[#ff7a90]",
     dot: "bg-[#d41c34]",
   },
+  blu: {
+    base: "#1e5ec9",
+    emissive: "#09214f",
+    litBase: "#3b8eff",
+    litEmissive: "#2476f5",
+    lightColor: "#4da0ff",
+    badgeBorder: "border-[#78b3ff]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(59,142,255,0.5)]",
+    starColor: "text-[#85bcff]",
+    dot: "bg-[#256ee0]",
+  },
   oro: {
     base: "#f2c35a",
     emissive: "#593d0b",
@@ -2675,6 +2686,17 @@ const SEAL_JEWEL_COLORS: Record<
     starColor: "text-[#f0d797]",
     dot: "bg-[#f2c35a]",
   },
+  prugna: {
+    base: "#942fa3",
+    emissive: "#380c40",
+    litBase: "#d85ce8",
+    litEmissive: "#b838cc",
+    lightColor: "#e072f0",
+    badgeBorder: "border-[#e28ceb]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(212,92,224,0.5)]",
+    starColor: "text-[#ea9ef2]",
+    dot: "bg-[#a33ab3]",
+  },
   bosco: {
     base: "#179e68",
     emissive: "#073b25",
@@ -2685,6 +2707,39 @@ const SEAL_JEWEL_COLORS: Record<
     badgeShadow: "shadow-[0_0_20px_rgba(40,245,162,0.48)]",
     starColor: "text-[#6ff7c0]",
     dot: "bg-[#179e68]",
+  },
+  rame: {
+    base: "#d46b28",
+    emissive: "#4f2107",
+    litBase: "#ff9345",
+    litEmissive: "#eb7221",
+    lightColor: "#ffa057",
+    badgeBorder: "border-[#ffb173]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,147,69,0.5)]",
+    starColor: "text-[#ffba82]",
+    dot: "bg-[#de7431]",
+  },
+  ottanio: {
+    base: "#148c9c",
+    emissive: "#06363d",
+    litBase: "#28dced",
+    litEmissive: "#14bdd1",
+    lightColor: "#3be3f5",
+    badgeBorder: "border-[#6ee8f5]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(38,217,235,0.5)]",
+    starColor: "text-[#7cedfa]",
+    dot: "bg-[#189aab]",
+  },
+  rosa: {
+    base: "#d6588c",
+    emissive: "#4d142c",
+    litBase: "#ff80b5",
+    litEmissive: "#eb5796",
+    lightColor: "#ff8fc0",
+    badgeBorder: "border-[#ffa6cb]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,126,179,0.5)]",
+    starColor: "text-[#ffb0d2]",
+    dot: "bg-[#e06397]",
   },
 };
 
@@ -2763,28 +2818,30 @@ function OrnamentNode({
   placement,
   index,
   isOpened,
+  isHovered,
   hideHtml,
   ignitionStateRef,
   textures,
   onSelect,
+  onHoverChange,
 }: {
   placement: OrnamentPlacement;
   index: number;
   isOpened: boolean;
+  isHovered: boolean;
   hideHtml: boolean;
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   textures: { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture };
   onSelect: (card: BigliettoFamiglia) => void;
+  onHoverChange: (id: string | null) => void;
 }) {
   const pendulumRef = useRef<THREE.Group>(null);
-  const labelWrapRef = useRef<HTMLDivElement>(null);
   const ballMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const neckMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const baubleLightRef = useRef<THREE.PointLight>(null);
-  const [hovered, setHovered] = useState(false);
 
   const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
-  const [hx, hy, hz] = placement.hookPosition;
+  const [, hy] = placement.hookPosition;
   const normTreeY = THREE.MathUtils.clamp((hy - 0.37 + 1.85) / 4.7, 0.05, 0.95);
   const cBase = useMemo(() => new THREE.Color(colors.base), [colors.base]);
   const cLitBase = useMemo(() => new THREE.Color(colors.litBase), [colors.litBase]);
@@ -2806,11 +2863,13 @@ function OrnamentNode({
   }, []);
 
   useEffect(() => {
-    document.body.style.cursor = hovered && !hideHtml ? "pointer" : "auto";
-    return () => {
-      document.body.style.cursor = "auto";
-    };
-  }, [hovered, hideHtml]);
+    if (isHovered && !hideHtml) {
+      document.body.style.cursor = "pointer";
+      return () => {
+        document.body.style.cursor = "auto";
+      };
+    }
+  }, [isHovered, hideHtml]);
 
   useFrame((state, dt) => {
     if (pendulumRef.current) {
@@ -2818,7 +2877,7 @@ function OrnamentNode({
       pendulumRef.current.rotation.z = Math.sin(t * 1.15 + index * 1.7) * 0.038;
       pendulumRef.current.rotation.x = Math.cos(t * 0.9 + index * 1.3) * 0.018;
       const baseS = placement.scaleFactor;
-      const targetScale = hovered && !hideHtml ? baseS * 1.1 : baseS;
+      const targetScale = isHovered && !hideHtml ? baseS * 1.1 : baseS;
       const nextS = THREE.MathUtils.lerp(pendulumRef.current.scale.x, targetScale, damp(12, dt));
       pendulumRef.current.scale.setScalar(nextS);
     }
@@ -2836,8 +2895,8 @@ function OrnamentNode({
         mat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.38, waveReach);
         mat.toneMapped = waveReach < 0.5;
       } else {
-        mat.emissive.copy(hovered && !hideHtml ? cHoverEmissive : cEmissive);
-        mat.emissiveIntensity = hovered && !hideHtml ? 0.65 : 0.18;
+        mat.emissive.copy(isHovered && !hideHtml ? cHoverEmissive : cEmissive);
+        mat.emissiveIntensity = isHovered && !hideHtml ? 0.65 : 0.18;
         mat.toneMapped = true;
       }
     };
@@ -2846,22 +2905,6 @@ function OrnamentNode({
 
     if (baubleLightRef.current) {
       baubleLightRef.current.intensity = 1.25 * waveReach;
-    }
-
-    if (labelWrapRef.current) {
-      if (hideHtml) {
-        labelWrapRef.current.style.opacity = "0";
-        labelWrapRef.current.style.pointerEvents = "none";
-      } else {
-        const cam = state.camera;
-        const facing =
-          (hx * cam.position.x + hz * cam.position.z) /
-          (Math.hypot(hx, hz) * Math.hypot(cam.position.x, cam.position.z) || 1);
-        const visibility = THREE.MathUtils.smoothstep(facing, -0.18, 0.12);
-        labelWrapRef.current.style.opacity = String(visibility);
-        labelWrapRef.current.style.pointerEvents = visibility > 0.35 ? "auto" : "none";
-        labelWrapRef.current.style.transform = `scale(${0.88 + 0.12 * visibility})`;
-      }
     }
   });
 
@@ -2940,9 +2983,9 @@ function OrnamentNode({
           onPointerOver={(e) => {
             if (hideHtml) return;
             e.stopPropagation();
-            setHovered(true);
+            onHoverChange(placement.card.id);
           }}
-          onPointerOut={() => setHovered(false)}
+          onPointerOut={() => onHoverChange(null)}
         >
           <sphereGeometry args={[0.205, 64, 48]} />
           <meshPhysicalMaterial ref={ballMatRef} {...ballMaterialProps} />
@@ -2963,36 +3006,69 @@ function OrnamentNode({
             decay={2}
           />
         )}
-
-        <Html position={[0, -0.65, 0]} center distanceFactor={7.2} zIndexRange={[10, 0]}>
-          <div ref={labelWrapRef} style={{ willChange: "opacity, transform" }}>
-            <button
-              type="button"
-              onClick={() => onSelect(placement.card)}
-              onMouseEnter={() => setHovered(true)}
-              onMouseLeave={() => setHovered(false)}
-              tabIndex={hideHtml ? -1 : 0}
-              aria-hidden={hideHtml}
-              className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
-                isOpened
-                  ? `bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
-                  : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
-              }`}
-            >
-              {isOpened ? (
-                <span className={`text-[11px] ${colors.starColor}`}>✦</span>
-              ) : (
-                <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
-              )}
-              <span className="font-serif-luxury text-[14.5px] font-medium tracking-wide">
-                {placement.card.nome}
-              </span>
-            </button>
-          </div>
-        </Html>
       </group>
     </group>
   );
+}
+
+function OrnamentLabelProjector({
+  placements,
+  hideHtml,
+  labelRefs,
+}: {
+  placements: OrnamentPlacement[];
+  hideHtml: boolean;
+  labelRefs: MutableRefObject<Record<string, HTMLDivElement | null>>;
+}) {
+  const projVec = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((state) => {
+    const cam = state.camera;
+    const { width, height } = state.size;
+    const camDistXZ = Math.hypot(cam.position.x, cam.position.z) || 1;
+
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      const el = labelRefs.current[p.card.id];
+      if (!el) continue;
+
+      if (hideHtml) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
+
+      const [hx, hy, hz] = p.hookPosition;
+      const wx = hx * TREE_SCALE;
+      const wy = TREE_OFFSET_Y + (hy - 0.64 * p.scaleFactor) * TREE_SCALE;
+      const wz = hz * TREE_SCALE;
+
+      projVec.set(wx, wy, wz);
+      const dist = projVec.distanceTo(cam.position);
+      projVec.project(cam);
+
+      if (projVec.z > 1) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
+
+      const facing = (hx * cam.position.x + hz * cam.position.z) / ((Math.hypot(hx, hz) || 1) * camDistXZ);
+      const visibility = THREE.MathUtils.smoothstep(facing, -0.35, 0.02);
+
+      const px = (projVec.x * 0.5 + 0.5) * width;
+      const py = (-projVec.y * 0.5 + 0.5) * height;
+      const depthScale = THREE.MathUtils.clamp(9.2 / Math.max(dist, 3.5), 0.78, 1.12);
+      const scale = depthScale * (0.88 + 0.12 * visibility);
+
+      el.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(${scale})`;
+      el.style.opacity = String(visibility);
+      el.style.pointerEvents = visibility > 0.35 ? "auto" : "none";
+      el.style.zIndex = String(Math.max(1, Math.round(30 - dist)));
+    }
+  });
+
+  return null;
 }
 
 // ============================================================================
@@ -3388,6 +3464,9 @@ export function ChristmasTreeScene({
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
   const baubleTextures = useMemo(() => createLuxuryBaubleTextures(), []);
+  const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+  const hideHtml = ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId);
 
   const openedCount = useMemo(
     () => cards.filter((c) => openedIds.has(c.id)).length,
@@ -3471,15 +3550,23 @@ export function ChristmasTreeScene({
                 placement={placement}
                 index={idx}
                 isOpened={openedIds.has(placement.card.id)}
-                hideHtml={ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId)}
+                isHovered={hoveredCardId === placement.card.id}
+                hideHtml={hideHtml}
                 ignitionStateRef={ignitionStateRef}
                 textures={baubleTextures}
                 onSelect={onSelectCard}
+                onHoverChange={setHoveredCardId}
               />
             ))}
           </group>
 
-          <MagicStardustTrail active={ignitionPhase === "lit" && !isModalOpen && !macroCardId} />
+          <OrnamentLabelProjector
+            placements={placements}
+            hideHtml={hideHtml}
+            labelRefs={labelRefs}
+          />
+
+          <MagicStardustTrail active={!hideHtml} />
 
           <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
           <GoldAmbientSparkles ignitionStateRef={ignitionStateRef} />
@@ -3494,6 +3581,53 @@ export function ChristmasTreeScene({
           <PostEffects macroPlacement={macroPlacement} />
         </Canvas>
       </WebGLErrorBoundary>
+
+      {/* Tag 3D proiettati nativamente in React (zero portali createRoot) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
+        {placements.map((placement) => {
+          const isOpened = openedIds.has(placement.card.id);
+          const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
+          return (
+            <div
+              key={placement.card.id}
+              ref={(el) => {
+                labelRefs.current[placement.card.id] = el;
+              }}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                opacity: 0,
+                pointerEvents: "none",
+                willChange: "transform, opacity",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onSelectCard(placement.card)}
+                onMouseEnter={() => setHoveredCardId(placement.card.id)}
+                onMouseLeave={() => setHoveredCardId(null)}
+                tabIndex={hideHtml ? -1 : 0}
+                aria-hidden={hideHtml}
+                className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
+                  isOpened
+                    ? `bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
+                    : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
+                }`}
+              >
+                {isOpened ? (
+                  <span className={`text-[11px] ${colors.starColor}`}>✦</span>
+                ) : (
+                  <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
+                )}
+                <span className="font-serif-luxury text-[14.5px] font-medium tracking-wide">
+                  {placement.card.nome}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

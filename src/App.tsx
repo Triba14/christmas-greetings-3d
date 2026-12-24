@@ -19,13 +19,33 @@ const DOCK_LIT_STYLES: Record<ColoreSigillo, { dot: string; border: string }> = 
     dot: "bg-[#ff3b5c] shadow-[0_0_9px_rgba(255,59,92,0.95)]",
     border: "bg-[#ff3b5c]/15 text-[#ffeef2] border-[#ff6b84]/55",
   },
-  bosco: {
-    dot: "bg-[#24f09d] shadow-[0_0_9px_rgba(36,240,157,0.95)]",
-    border: "bg-[#24f09d]/15 text-[#ebfff6] border-[#5ef5b8]/55",
+  blu: {
+    dot: "bg-[#3b8eff] shadow-[0_0_9px_rgba(59,142,255,0.95)]",
+    border: "bg-[#3b8eff]/15 text-[#ebf4ff] border-[#78b3ff]/55",
   },
   oro: {
     dot: "bg-[#f0d797] shadow-[0_0_9px_rgba(240,215,151,0.95)]",
     border: "bg-[#c9a45c]/20 text-[#fff3d1] border-[#f0d797]/55",
+  },
+  prugna: {
+    dot: "bg-[#d45ce0] shadow-[0_0_9px_rgba(212,92,224,0.95)]",
+    border: "bg-[#c048cc]/15 text-[#fceeff] border-[#e28ceb]/55",
+  },
+  bosco: {
+    dot: "bg-[#24f09d] shadow-[0_0_9px_rgba(36,240,157,0.95)]",
+    border: "bg-[#24f09d]/15 text-[#ebfff6] border-[#5ef5b8]/55",
+  },
+  rame: {
+    dot: "bg-[#ff9345] shadow-[0_0_9px_rgba(255,147,69,0.95)]",
+    border: "bg-[#f28030]/15 text-[#fff4eb] border-[#ffb173]/55",
+  },
+  ottanio: {
+    dot: "bg-[#26d9eb] shadow-[0_0_9px_rgba(38,217,235,0.95)]",
+    border: "bg-[#1ec4d6]/15 text-[#ebfdff] border-[#6ee8f5]/55",
+  },
+  rosa: {
+    dot: "bg-[#ff7eb3] shadow-[0_0_9px_rgba(255,126,179,0.95)]",
+    border: "bg-[#f06ca3]/15 text-[#fff0f6] border-[#ffa6cb]/55",
   },
 };
 

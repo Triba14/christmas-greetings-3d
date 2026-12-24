@@ -27,8 +27,13 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 44; // r = 44 -> 276.46
 
 const SEAL_GRADIENTS: Record<ColoreSigillo, string> = {
   bordeaux: "radial-gradient(circle at 32% 28%, #a12936 0%, #7d1924 55%, #510d14 100%)",
+  blu: "radial-gradient(circle at 32% 28%, #2e66b8 0%, #1b4382 56%, #0e264d 100%)",
   oro: "radial-gradient(circle at 32% 28%, #e4c174 0%, #be9442 58%, #83601f 100%)",
+  prugna: "radial-gradient(circle at 32% 28%, #963c9e 0%, #6d2375 56%, #421147 100%)",
   bosco: "radial-gradient(circle at 32% 28%, #2e6b50 0%, #1d4a36 58%, #0f2c1f 100%)",
+  rame: "radial-gradient(circle at 32% 28%, #d17336 0%, #a34f1d 56%, #662d0c 100%)",
+  ottanio: "radial-gradient(circle at 32% 28%, #218c99 0%, #14626d 56%, #0a3a42 100%)",
+  rosa: "radial-gradient(circle at 32% 28%, #cf5d8a 0%, #a13a64 56%, #691d3d 100%)",
 };
 
 const GOLD_LINING_GRADIENT =
