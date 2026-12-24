@@ -205,7 +205,7 @@ export function App() {
       soundEngine.playApexClimaxImpact();
 
       const climaxStart = performance.now();
-      const climaxDuration = 2600;
+      const climaxDuration = 3200;
       const tickClimax = (now: number) => {
         const c = Math.min(1, (now - climaxStart) / climaxDuration);
         ignitionStateRef.current.climax = c < 1 ? Math.max(0.002, c) : 0;
@@ -223,7 +223,7 @@ export function App() {
       carillonStartTimerRef.current = window.setTimeout(() => {
         carillonStartTimerRef.current = null;
         activateCarillonIfEnabled();
-      }, 1250);
+      }, 1350);
     };
 
     const tick = (now: number) => {

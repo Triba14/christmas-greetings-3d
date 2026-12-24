@@ -1905,66 +1905,186 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
 }
 
 // ============================================================================
-// 5. Puntale Architettonico con Flare di Accensione
+// 5. Stella Polare "Alta Gioielleria" (Swarovski × Cartier)
 // ============================================================================
+const STAR_CENTER_Y = 2.86;
+
+function buildFacetedStarRayGeometry(
+  length: number,
+  halfW: number,
+  halfD: number,
+  waistFrac = 0.22
+): THREE.BufferGeometry {
+  const yW = length * waistFrac;
+  const B: [number, number, number] = [0, 0.018, 0];
+  const T: [number, number, number] = [0, length, 0];
+  const E: [number, number, number] = [halfW, yW, 0];
+  const F: [number, number, number] = [0, yW, halfD];
+  const W: [number, number, number] = [-halfW, yW, 0];
+  const K: [number, number, number] = [0, yW, -halfD];
+
+  const verts = new Float32Array([
+    // Upper 4 diamond bevels
+    ...T, ...F, ...E,
+    ...T, ...W, ...F,
+    ...T, ...K, ...W,
+    ...T, ...E, ...K,
+    // Lower 4 diamond bevels
+    ...B, ...E, ...F,
+    ...B, ...F, ...W,
+    ...B, ...W, ...K,
+    ...B, ...K, ...E,
+  ]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(verts, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const STAR_CORONA_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const STAR_CORONA_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  varying vec2 vUv;
+
+  void main() {
+    if (uIntensity <= 0.01) discard;
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float breath = 0.88 + 0.12 * sin(uTime * 2.1);
+    float radial = exp(-r * 5.2) * 0.36;
+    float vNeedle = exp(-abs(vUv.x) * 46.0) * exp(-abs(vUv.y) * 3.1) * 0.52;
+    float hNeedle = exp(-abs(vUv.y) * 46.0) * exp(-abs(vUv.x) * 3.6) * 0.42;
+
+    vec2 p45 = vec2(vUv.x - vUv.y, vUv.x + vUv.y) * 0.7071;
+    float diag = (
+      exp(-abs(p45.x) * 58.0) * exp(-abs(p45.y) * 5.4) +
+      exp(-abs(p45.y) * 58.0) * exp(-abs(p45.x) * 5.4)
+    ) * 0.24;
+
+    float edgeFade = smoothstep(1.0, 0.7, r);
+    float val = (radial + vNeedle + hNeedle + diag) * breath * uIntensity * edgeFade;
+    vec3 col = mix(vec3(2.2, 1.65, 0.78), vec3(3.1, 2.7, 2.05), clamp(radial * 1.4, 0.0, 1.0)) * val;
+
+    gl_FragColor = vec4(col, clamp(val, 0.0, 1.0));
+  }
+`;
+
 function ApexStar({
   ignitionStateRef,
 }: {
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
 }) {
   const starGroupRef = useRef<THREE.Group>(null);
-  const coreMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const filamentMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const coronaMeshRef = useRef<THREE.Mesh>(null);
+  const coronaMatRef = useRef<THREE.ShaderMaterial>(null);
   const starLightRef = useRef<THREE.PointLight>(null);
 
-  const spiralGeo = useMemo(() => {
+  const {
+    spiralGeo,
+    northGeo,
+    southGeo,
+    cardinalXYGeo,
+    cardinalYZGeo,
+    diagXYGeo,
+    diagYZGeo,
+    spatialGeo,
+    crystalGeo,
+    dropletAngles,
+    prongAngles,
+    coronaUniforms,
+  } = useMemo(() => {
     const pts: THREE.Vector3[] = [];
     const steps = 64;
     const turns = 4.5;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const y = 2.24 + t * 0.2;
-      const r = THREE.MathUtils.lerp(0.085, 0.032, t);
+      const y = 2.24 + t * 0.22;
+      const r = THREE.MathUtils.lerp(0.084, 0.028, t);
       const a = t * Math.PI * 2 * turns;
       pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
     }
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.006, 8, false);
+    const coil = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.0055, 8, false);
+
+    const crystal = new THREE.IcosahedronGeometry(0.082, 0).toNonIndexed();
+    crystal.computeVertexNormals();
+
+    return {
+      spiralGeo: coil,
+      northGeo: buildFacetedStarRayGeometry(0.44, 0.048, 0.028),
+      southGeo: buildFacetedStarRayGeometry(0.46, 0.045, 0.027),
+      cardinalXYGeo: buildFacetedStarRayGeometry(0.36, 0.043, 0.026),
+      cardinalYZGeo: buildFacetedStarRayGeometry(0.33, 0.04, 0.024),
+      diagXYGeo: buildFacetedStarRayGeometry(0.23, 0.028, 0.018),
+      diagYZGeo: buildFacetedStarRayGeometry(0.21, 0.025, 0.016),
+      spatialGeo: buildFacetedStarRayGeometry(0.18, 0.021, 0.015),
+      crystalGeo: crystal,
+      dropletAngles: Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4 + Math.PI / 8),
+      prongAngles: Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4),
+      coronaUniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: 0 },
+      },
+    };
   }, []);
 
   useFrame((state, dt) => {
+    const t = state.clock.elapsedTime;
     if (starGroupRef.current) {
-      starGroupRef.current.rotation.y = state.clock.elapsedTime * 0.34;
+      starGroupRef.current.rotation.y = t * 0.26;
     }
 
     const eff = getEffectiveSpiral(ignitionStateRef.current);
+    const litRatio = THREE.MathUtils.smoothstep(eff, 0.84, 1.0);
 
-    if (coreMatRef.current) {
-      let targetIntensity = 0.05;
-      if (eff >= 0.86) {
-        const tAfter = (eff - 0.86) / 0.14;
-        const flare = Math.sin(Math.min(1, tAfter) * Math.PI) * 2.1;
-        targetIntensity = 2.5 + flare;
+    if (filamentMatRef.current) {
+      let targetIntensity = 0.08;
+      if (eff >= 0.85) {
+        const tAfter = (eff - 0.85) / 0.15;
+        const flare = Math.sin(Math.min(1, tAfter) * Math.PI) * 1.9;
+        targetIntensity = 2.8 + 0.35 * Math.sin(t * 2.2) + flare;
       }
-      coreMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
-        coreMatRef.current.emissiveIntensity,
+      filamentMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
+        filamentMatRef.current.emissiveIntensity,
         targetIntensity,
-        damp(12, dt)
+        damp(10, dt)
+      );
+    }
+
+    if (coronaMeshRef.current && coronaMatRef.current) {
+      coronaMeshRef.current.quaternion.copy(state.camera.quaternion);
+      coronaMatRef.current.uniforms.uTime.value = t;
+      coronaMatRef.current.uniforms.uIntensity.value = THREE.MathUtils.lerp(
+        coronaMatRef.current.uniforms.uIntensity.value,
+        litRatio,
+        damp(5, dt)
       );
     }
 
     if (starLightRef.current) {
-      starLightRef.current.intensity = 2.4 * THREE.MathUtils.smoothstep(eff, 0.84, 1.0);
+      starLightRef.current.intensity = 2.6 * litRatio;
     }
   });
 
   const gold24kProps = {
     color: "#f6d57e",
-    metalness: 0.95,
-    roughness: 0.14,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 2.5,
-    emissive: "#b88424",
-    emissiveIntensity: 0.24,
+    metalness: 0.96,
+    roughness: 0.12,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 2.7,
+    emissive: "#a8741e",
+    emissiveIntensity: 0.18,
   };
 
   const diagRotations: Array<[number, number, number]> = [
@@ -1983,99 +2103,150 @@ function ApexStar({
 
   return (
     <group>
+      {/* Spirale dorata d'innesto */}
       <mesh geometry={spiralGeo}>
         <meshStandardMaterial color="#d8b25e" metalness={0.92} roughness={0.2} envMapIntensity={2.1} />
       </mesh>
 
-      <group position={[0, 2.51, 0]}>
-        <mesh position={[0, -0.06, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.036, 0.008, 10, 24]} />
-          <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
-        </mesh>
-        <mesh scale={[1, 1.35, 1]}>
-          <sphereGeometry args={[0.048, 24, 24]} />
+      {/* Stelo a calice scanalato */}
+      <group position={[0, 2.52, 0]}>
+        <mesh>
+          <cylinderGeometry args={[0.016, 0.034, 0.18, 16]} />
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, 0.065, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.032, 0.007, 10, 24]} />
+        <mesh position={[0, -0.075, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.034, 0.007, 10, 24]} />
+          <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
+        </mesh>
+        <mesh position={[0, 0.075, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.024, 0.006, 10, 24]} />
           <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
         </mesh>
       </group>
 
-      <group ref={starGroupRef} position={[0, 2.8, 0]}>
+      {/* Stella Polare multi-piano a 18 lame sfaccettate */}
+      <group ref={starGroupRef} position={[0, STAR_CENTER_Y, 0]}>
+        {/* Filamento incandescente interno */}
         <mesh>
-          <octahedronGeometry args={[0.068, 0]} />
+          <icosahedronGeometry args={[0.046, 1]} />
           <meshStandardMaterial
-            ref={coreMatRef}
-            color="#fff8e0"
-            emissive="#ffe08a"
-            emissiveIntensity={0.05}
+            ref={filamentMatRef}
+            color="#fff9e6"
+            emissive="#ffdc85"
+            emissiveIntensity={0.08}
             roughness={0.12}
-            metalness={0.4}
+            metalness={0.2}
             toneMapped={false}
           />
         </mesh>
 
+        {/* Cristallo Swarovski sfaccettato esterno */}
+        <mesh geometry={crystalGeo}>
+          <meshPhysicalMaterial
+            color="#fffaf0"
+            transmission={0.82}
+            ior={2.15}
+            thickness={0.35}
+            roughness={0.06}
+            metalness={0.06}
+            clearcoat={1.0}
+            envMapIntensity={3.0}
+          />
+        </mesh>
+
+        {/* 8 griffe in oro attorno al cristallo */}
+        {prongAngles.map((a, idx) => (
+          <mesh key={`p-${idx}`} position={[Math.cos(a) * 0.082, Math.sin(a) * 0.082, 0]}>
+            <sphereGeometry args={[0.0085, 8, 8]} />
+            <meshStandardMaterial color="#f5d47a" metalness={0.95} roughness={0.14} envMapIntensity={2.5} />
+          </mesh>
+        ))}
+
+        {/* Micro-aureola interna in filigrana + 8 gocce di diamante */}
         <mesh>
-          <torusGeometry args={[0.175, 0.006, 12, 64]} />
+          <torusGeometry args={[0.132, 0.0038, 10, 64]} />
           <meshStandardMaterial color="#eed084" metalness={0.94} roughness={0.16} envMapIntensity={2.4} />
         </mesh>
         <mesh rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.145, 0.0045, 10, 48]} />
+          <torusGeometry args={[0.128, 0.0032, 10, 64]} />
           <meshStandardMaterial color="#e2be6b" metalness={0.94} roughness={0.18} envMapIntensity={2.2} />
         </mesh>
+        {dropletAngles.map((a, idx) => (
+          <mesh
+            key={`dr-${idx}`}
+            position={[Math.cos(a) * 0.152, Math.sin(a) * 0.152, 0]}
+            rotation={[0, 0, a]}
+          >
+            <octahedronGeometry args={[0.013, 0]} />
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+        ))}
 
-        <mesh position={[0, 0.19, 0]} rotation={[0, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.052, 0.3, 4]} />
+        {/* Piano primario XY: Punta Nord + Coda Cometa Sud + Est/Ovest + 4 diagonali */}
+        <mesh geometry={northGeo}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, -0.15, 0]} rotation={[Math.PI, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.044, 0.24, 4]} />
+        <mesh geometry={southGeo} rotation={[0, 0, Math.PI]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0.165, 0, 0]} rotation={[Math.PI / 4, 0, -Math.PI / 2]}>
-          <coneGeometry args={[0.046, 0.26, 4]} />
+        <mesh geometry={cardinalXYGeo} rotation={[0, 0, -Math.PI / 2]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[-0.165, 0, 0]} rotation={[Math.PI / 4, 0, Math.PI / 2]}>
-          <coneGeometry args={[0.046, 0.26, 4]} />
+        <mesh geometry={cardinalXYGeo} rotation={[0, 0, Math.PI / 2]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, 0, 0.12]} rotation={[Math.PI / 2, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.036, 0.18, 4]} />
-          <meshPhysicalMaterial {...gold24kProps} />
-        </mesh>
-        <mesh position={[0, 0, -0.12]} rotation={[-Math.PI / 2, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.036, 0.18, 4]} />
-          <meshPhysicalMaterial {...gold24kProps} />
-        </mesh>
-
         {diagRotations.map((rot, idx) => (
-          <group key={`d-${idx}`} rotation={rot}>
-            <mesh position={[0, 0.12, 0]} rotation={[0, Math.PI / 4, 0]}>
-              <coneGeometry args={[0.028, 0.18, 4]} />
-              <meshPhysicalMaterial {...gold24kProps} />
-            </mesh>
-          </group>
+          <mesh key={`dxy-${idx}`} geometry={diagXYGeo} rotation={rot}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
         ))}
 
-        {spatialRotations.map((rot, idx) => (
-          <group key={`s-${idx}`} rotation={rot}>
-            <mesh position={[0, 0.11, 0]} rotation={[0, Math.PI / 4, 0]}>
-              <coneGeometry args={[0.024, 0.15, 4]} />
+        {/* Piano ortogonale YZ: Front/Back + 4 diagonali */}
+        <group rotation={[0, Math.PI / 2, 0]}>
+          <mesh geometry={cardinalYZGeo} rotation={[0, 0, -Math.PI / 2]}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+          <mesh geometry={cardinalYZGeo} rotation={[0, 0, Math.PI / 2]}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+          {diagRotations.map((rot, idx) => (
+            <mesh key={`dyz-${idx}`} geometry={diagYZGeo} rotation={rot}>
               <meshPhysicalMaterial {...gold24kProps} />
             </mesh>
-          </group>
-        ))}
+          ))}
+        </group>
+
+        {/* 4 punte spaziali a 45° tra i due piani */}
+        <group rotation={[0, Math.PI / 4, 0]}>
+          {spatialRotations.map((rot, idx) => (
+            <mesh key={`sp-${idx}`} geometry={spatialGeo} rotation={rot}>
+              <meshPhysicalMaterial {...gold24kProps} />
+            </mesh>
+          ))}
+        </group>
       </group>
 
-      <pointLight ref={starLightRef} position={[0, 2.8, 0]} color="#ffd88a" intensity={0} distance={5.5} decay={2} />
+      {/* Corona ottica vivente permanente quando accesa */}
+      <mesh ref={coronaMeshRef} position={[0, STAR_CENTER_Y, 0]}>
+        <planeGeometry args={[1.55, 1.55]} />
+        <shaderMaterial
+          ref={coronaMatRef}
+          vertexShader={STAR_CORONA_VERTEX}
+          fragmentShader={STAR_CORONA_FRAGMENT}
+          uniforms={coronaUniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+
+      <pointLight ref={starLightRef} position={[0, STAR_CENTER_Y, 0]} color="#ffd88a" intensity={0} distance={6.0} decay={2} />
     </group>
   );
 }
 
 // ============================================================================
-// 5b. Botto Finale di Luce al Vertice (Starburst + Shockwave + Pioggia d'Oro)
+// 5b. Botto Finale Haute-Cinéma (Cross-Flare Anamorfico + Halo + Velo Eliocoidale)
 // ============================================================================
 const CLIMAX_STARBURST_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -2095,22 +2266,56 @@ const CLIMAX_STARBURST_FRAGMENT = /* glsl */ `
     float r = length(vUv);
     if (r > 1.0) discard;
 
-    float env = smoothstep(0.0, 0.06, uProgress) * pow(1.0 - uProgress, 1.85);
-    float angle = atan(vUv.y, vUv.x);
+    float env = smoothstep(0.0, 0.05, uProgress) * pow(1.0 - uProgress, 1.95);
 
-    // 8 raggi rotanti dorati + streak anamorfico orizzontale
-    float rays = pow(max(0.0, cos(angle * 4.0 + uProgress * 2.4)), 10.0) * exp(-r * 2.7);
-    float anamorphic = exp(-abs(vUv.y) * 20.0) * exp(-abs(vUv.x) * 2.6);
-    float core = exp(-r * 6.8);
-    float halo = exp(-r * 2.4) * 0.55;
+    // Rotazione lentissima da cristallo (nessun effetto elica)
+    float rot = uProgress * 0.16;
+    float cs = cos(rot);
+    float sn = sin(rot);
+    vec2 p = vec2(vUv.x * cs - vUv.y * sn, vUv.x * sn + vUv.y * cs);
 
-    float intensity = (core * 1.45 + halo + rays * 1.15 + anamorphic * 0.85) * env;
-    vec3 gold = vec3(2.8, 2.1, 1.1);
-    vec3 ivory = vec3(3.5, 3.0, 2.2);
-    vec3 col = mix(gold, ivory, clamp(core + anamorphic * 0.5, 0.0, 1.0)) * intensity;
-    float alpha = clamp(intensity * 0.9, 0.0, 1.0);
+    float anamorphic = exp(-abs(vUv.y) * 34.0) * exp(-abs(vUv.x) * 2.0) * 1.15;
+    float verticalBeam = exp(-abs(vUv.x) * 32.0) * exp(-abs(vUv.y) * 2.3) * 0.95;
 
-    gl_FragColor = vec4(col, alpha);
+    vec2 p45 = vec2(p.x - p.y, p.x + p.y) * 0.7071;
+    float diagGlint = (
+      exp(-abs(p45.x) * 54.0) * exp(-abs(p45.y) * 3.8) +
+      exp(-abs(p45.y) * 54.0) * exp(-abs(p45.x) * 3.8)
+    ) * 0.65;
+
+    float core = exp(-r * 7.2) * 1.35;
+    float halo = exp(-r * 2.6) * 0.42;
+
+    // Doppia onda iris gaussiana (morbida, senza bordi geometrici netti)
+    float r1 = 0.06 + pow(uProgress, 0.52) * 0.86;
+    float r2 = 0.03 + pow(max(0.0, uProgress - 0.06), 0.58) * 0.68;
+    float iris1 = exp(-pow((r - r1) * 18.0, 2.0)) * pow(1.0 - uProgress, 1.7) * 0.75;
+    float iris2 = exp(-pow((r - r2) * 24.0, 2.0)) * pow(1.0 - uProgress, 2.1) * 0.45;
+
+    float edgeFade = smoothstep(1.0, 0.78, r);
+    float flareEnergy = (core + halo + anamorphic + verticalBeam + diagGlint) * env;
+    float totalEnergy = (flareEnergy + iris1 + iris2) * edgeFade;
+
+    vec3 gold = vec3(2.9, 2.25, 1.25);
+    vec3 ivory = vec3(3.6, 3.2, 2.5);
+    vec3 col = mix(gold, ivory, clamp(core + anamorphic * 0.45, 0.0, 1.0)) * totalEnergy;
+
+    gl_FragColor = vec4(col, clamp(totalEnergy * 0.92, 0.0, 1.0));
+  }
+`;
+
+const CLIMAX_HALO_FRAGMENT = /* glsl */ `
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  void main() {
+    if (uOpacity <= 0.005) discard;
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float ring = exp(-pow((r - 0.78) * 7.5, 2.0)) * uOpacity * smoothstep(1.0, 0.9, r);
+    vec3 col = vec3(2.3, 1.7, 0.78) * ring;
+    gl_FragColor = vec4(col, clamp(ring, 0.0, 1.0));
   }
 `;
 
@@ -2122,13 +2327,14 @@ function ApexClimaxBurst({
   const groupRef = useRef<THREE.Group>(null);
   const starburstRef = useRef<THREE.Mesh>(null);
   const starburstMatRef = useRef<THREE.ShaderMaterial>(null);
-  const shockwaveRef = useRef<THREE.Mesh>(null);
-  const shockwaveMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const descendingHaloRef = useRef<THREE.Mesh>(null);
+  const haloMatRef = useRef<THREE.ShaderMaterial>(null);
   const flashLightRef = useRef<THREE.PointLight>(null);
 
-  const uniforms = useMemo(
+  const { starburstUniforms, haloUniforms } = useMemo(
     () => ({
-      uProgress: { value: 0 },
+      starburstUniforms: { uProgress: { value: 0 } },
+      haloUniforms: { uOpacity: { value: 0 } },
     }),
     []
   );
@@ -2145,51 +2351,57 @@ function ApexClimaxBurst({
       return;
     }
 
-    if (starburstRef.current) {
+    if (starburstRef.current && starburstMatRef.current) {
       starburstRef.current.quaternion.copy(camera.quaternion);
-      const scale = 0.75 + Math.pow(c, 0.45) * 1.45;
+      const scale = 0.8 + Math.pow(c, 0.45) * 1.35;
       starburstRef.current.scale.setScalar(scale);
-    }
-    if (starburstMatRef.current) {
       starburstMatRef.current.uniforms.uProgress.value = c;
     }
 
-    if (shockwaveRef.current && shockwaveMatRef.current) {
-      shockwaveRef.current.quaternion.copy(camera.quaternion);
-      const ringScale = 0.16 + Math.pow(c, 0.6) * 3.6;
-      shockwaveRef.current.scale.setScalar(ringScale);
-      shockwaveMatRef.current.opacity = Math.pow(1 - c, 2.1) * 0.85;
+    if (descendingHaloRef.current && haloMatRef.current) {
+      const waveT = Math.min(1, c / 0.78);
+      const activeWave = c < 0.78;
+      descendingHaloRef.current.visible = activeWave;
+      if (activeWave) {
+        const y = THREE.MathUtils.lerp(STAR_CENTER_Y, -2.15, Math.pow(waveT, 0.82));
+        const radScale = (getTreeRadiusAtY(y) + 0.34) / 0.78;
+        descendingHaloRef.current.position.y = y;
+        descendingHaloRef.current.scale.set(radScale, radScale, 1);
+        haloMatRef.current.uniforms.uOpacity.value = Math.sin(waveT * Math.PI) * 0.52;
+      }
     }
 
     if (flashLightRef.current) {
-      const rise = Math.min(1, c / 0.07);
-      const decay = Math.pow(1 - c, 2.2);
-      flashLightRef.current.intensity = rise * decay * 13.0;
+      const rise = THREE.MathUtils.smoothstep(c, 0, 0.1);
+      const decay = Math.pow(1 - c, 2.1);
+      flashLightRef.current.intensity = rise * decay * 10.5;
     }
   });
 
   return (
-    <group ref={groupRef} position={[0, 2.8, 0]} visible={false}>
-      <mesh ref={starburstRef}>
-        <planeGeometry args={[4.8, 4.8]} />
+    <group ref={groupRef} visible={false}>
+      <mesh ref={starburstRef} position={[0, STAR_CENTER_Y, 0]}>
+        <planeGeometry args={[6.2, 6.2]} />
         <shaderMaterial
           ref={starburstMatRef}
           vertexShader={CLIMAX_STARBURST_VERTEX}
           fragmentShader={CLIMAX_STARBURST_FRAGMENT}
-          uniforms={uniforms}
+          uniforms={starburstUniforms}
           transparent
           depthWrite={false}
           blending={THREE.AdditiveBlending}
         />
       </mesh>
 
-      <mesh ref={shockwaveRef}>
-        <ringGeometry args={[0.91, 1.0, 64]} />
-        <meshBasicMaterial
-          ref={shockwaveMatRef}
-          color="#ffe29a"
+      {/* Anello aureo discendente lungo la silhouette conica dell'albero */}
+      <mesh ref={descendingHaloRef} position={[0, STAR_CENTER_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[2.0, 2.0]} />
+        <shaderMaterial
+          ref={haloMatRef}
+          vertexShader={CLIMAX_STARBURST_VERTEX}
+          fragmentShader={CLIMAX_HALO_FRAGMENT}
+          uniforms={haloUniforms}
           transparent
-          opacity={0}
           depthWrite={false}
           blending={THREE.AdditiveBlending}
           side={THREE.DoubleSide}
@@ -2198,9 +2410,10 @@ function ApexClimaxBurst({
 
       <pointLight
         ref={flashLightRef}
-        color="#ffe3a3"
+        position={[0, STAR_CENTER_Y, 0]}
+        color="#ffe6ad"
         intensity={0}
-        distance={11}
+        distance={12}
         decay={1.8}
       />
     </group>
@@ -2210,8 +2423,8 @@ function ApexClimaxBurst({
 const CLIMAX_SPARK_VERTEX = /* glsl */ `
   uniform float uProgress;
   uniform float uPixelRatio;
-  attribute vec3 aVelocity;
-  attribute float aSize;
+  attribute float aKind;
+  attribute vec4 aParams;
   attribute float aPhase;
   attribute float aColorMix;
   varying float vAlpha;
@@ -2220,23 +2433,40 @@ const CLIMAX_SPARK_VERTEX = /* glsl */ `
 
   void main() {
     vColorMix = aColorMix;
-    float t = uProgress * 2.6;
-    float drag = (1.0 - exp(-t * 2.3)) / 2.3;
+    float t = uProgress * 3.2;
+    vec3 pos = vec3(0.0);
 
-    vec3 pos = aVelocity * drag;
-    pos.y -= 0.5 * 1.48 * t * t;
-    // Leggera brezza elicoidale
-    float swirl = t * 0.65 + aPhase;
-    pos.x += sin(swirl) * 0.08 * t;
-    pos.z += cos(swirl) * 0.08 * t;
+    if (aKind < 0.5) {
+      // 60%: Velo elicoidale che scende avvolgendo la chioma
+      float drop = aParams.y * pow(uProgress, 0.82) * 4.55;
+      float y = 2.86 - drop;
+      float coneR = (0.10 + clamp(drop / 4.6, 0.0, 1.0) * 1.88) * aParams.z;
+      float dir = aPhase > 3.14159 ? 1.0 : -1.0;
+      float ang = aParams.x + drop * 1.85 * dir;
+      pos = vec3(cos(ang) * coneR, y, sin(ang) * coneR);
+    } else if (aKind < 1.5) {
+      // 25%: Fontana leggera ad alto attrito dalla cima
+      float drag = (1.0 - exp(-t * 2.7)) / 2.7;
+      float theta = aParams.x;
+      float phi = aPhase * 0.48;
+      vec3 vel = vec3(sin(phi) * cos(theta), cos(phi) * 0.9 + 0.35, sin(phi) * sin(theta)) * aParams.y;
+      pos = vec3(0.0, 2.86, 0.0) + vel * drag;
+      pos.y -= (0.44 * t * t) / (1.0 + t * 0.85);
+    } else {
+      // 15%: Faville celesti ascendenti sopra la Stella
+      float y = 2.75 + aParams.y * t * 0.55;
+      float r = 0.08 + aParams.z * 0.45 * sin(uProgress * 3.14159);
+      float ang = aParams.x + t * 0.8;
+      pos = vec3(cos(ang) * r, y, sin(ang) * r);
+    }
 
     float fadeIn = smoothstep(0.0, 0.06, uProgress);
-    float fadeOut = 1.0 - smoothstep(0.55, 0.99, uProgress);
+    float fadeOut = 1.0 - smoothstep(0.58, 0.99, uProgress);
     vAlpha = fadeIn * fadeOut;
-    vTwinkle = 0.65 + 0.35 * sin(uProgress * 24.0 + aPhase * 3.0);
+    vTwinkle = 0.65 + 0.35 * sin(uProgress * 22.0 + aPhase * 3.0);
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-    gl_PointSize = aSize * uPixelRatio * (115.0 / -mvPos.z) * (0.7 + 0.3 * vTwinkle) * (1.0 - uProgress * 0.45);
+    gl_PointSize = aParams.w * uPixelRatio * (120.0 / -mvPos.z) * (0.72 + 0.28 * vTwinkle) * (1.0 - uProgress * 0.38);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -2248,17 +2478,26 @@ const CLIMAX_SPARK_FRAGMENT = /* glsl */ `
 
   void main() {
     if (vAlpha <= 0.01) discard;
-    float d = length(gl_PointCoord - vec2(0.5));
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
     if (d > 0.5) discard;
 
-    float glow = pow(1.0 - d * 2.0, 2.2);
-    float core = smoothstep(0.2, 0.0, d);
+    float glow = pow(1.0 - d * 2.0, 2.3);
+    float core = smoothstep(0.18, 0.0, d);
+    float cross = (
+      exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 5.5) +
+      exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 5.5)
+    ) * 0.85;
 
-    vec3 warmGold = vec3(2.5, 1.75, 0.65);
-    vec3 champagne = vec3(3.1, 2.6, 1.85);
-    vec3 col = mix(warmGold, champagne, vColorMix) * (glow * 0.9 + core * 1.3) * vTwinkle;
+    vec3 warmGold = vec3(2.5, 1.78, 0.68);
+    vec3 champagne = vec3(3.2, 2.75, 2.05);
+    vec3 roseGold = vec3(2.8, 1.95, 1.55);
+    vec3 baseCol = vColorMix < 0.72
+      ? mix(warmGold, champagne, vColorMix / 0.72)
+      : mix(champagne, roseGold, (vColorMix - 0.72) / 0.28);
 
-    gl_FragColor = vec4(col, clamp((glow + core) * vAlpha, 0.0, 1.0));
+    vec3 col = baseCol * (glow * 0.85 + core * 1.15 + cross) * vTwinkle;
+    gl_FragColor = vec4(col, clamp((glow + core + cross * 0.6) * vAlpha, 0.0, 1.0));
   }
 `;
 
@@ -2271,10 +2510,10 @@ function ClimaxStardustShower({
   const matRef = useRef<THREE.ShaderMaterial>(null);
 
   const { geometry, uniforms } = useMemo(() => {
-    const count = 320;
+    const count = 420;
     const positions = new Float32Array(count * 3);
-    const velocities = new Float32Array(count * 3);
-    const sizes = new Float32Array(count);
+    const kinds = new Float32Array(count);
+    const params = new Float32Array(count * 4);
     const phases = new Float32Array(count);
     const colorMix = new Float32Array(count);
 
@@ -2285,23 +2524,29 @@ function ClimaxStardustShower({
     };
 
     for (let i = 0; i < count; i++) {
+      const frac = i / count;
+      const kind = frac < 0.6 ? 0 : frac < 0.85 ? 1 : 2;
+      kinds[i] = kind;
+
       const theta = rand() * Math.PI * 2;
-      const phi = Math.acos(2 * rand() - 1);
-      const speed = 1.4 + rand() * 3.1;
+      const speed =
+        kind === 0 ? 0.55 + rand() * 0.58 : kind === 1 ? 1.5 + rand() * 2.2 : 0.45 + rand() * 0.65;
+      const spinOrRad = kind === 0 ? 0.88 + rand() * 0.34 : 0.5 + rand() * 0.8;
+      const size = kind === 0 ? 0.8 + rand() * 1.35 : 0.75 + rand() * 1.25;
 
-      velocities[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      velocities[i * 3 + 1] = Math.cos(phi) * speed * 0.85 + 0.95;
-      velocities[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+      params[i * 4] = theta;
+      params[i * 4 + 1] = speed;
+      params[i * 4 + 2] = spinOrRad;
+      params[i * 4 + 3] = size;
 
-      sizes[i] = 0.75 + rand() * 1.35;
       phases[i] = rand() * Math.PI * 2;
       colorMix[i] = rand();
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute("aVelocity", new THREE.BufferAttribute(velocities, 3));
-    geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute("aKind", new THREE.BufferAttribute(kinds, 1));
+    geo.setAttribute("aParams", new THREE.BufferAttribute(params, 4));
     geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
     geo.setAttribute("aColorMix", new THREE.BufferAttribute(colorMix, 1));
 
@@ -2325,7 +2570,7 @@ function ClimaxStardustShower({
   });
 
   return (
-    <points ref={pointsRef} position={[0, 2.8, 0]} geometry={geometry} visible={false}>
+    <points ref={pointsRef} position={[0, 0, 0]} geometry={geometry} visible={false}>
       <shaderMaterial
         ref={matRef}
         vertexShader={CLIMAX_SPARK_VERTEX}
@@ -2917,7 +3162,7 @@ function CameraRig({
 
     const st = ignitionStateRef.current;
     const climaxRecoil =
-      st.climax > 0.001 && st.climax < 0.99 ? Math.sin(st.climax * Math.PI) * 0.24 : 0;
+      st.climax > 0.001 && st.climax < 0.99 ? Math.pow(Math.sin(st.climax * Math.PI), 1.35) * 0.17 : 0;
     const targetR = (st.phase === "prelude" ? 10.8 : 9.7) + climaxRecoil;
     const targetY = st.phase === "prelude" ? -0.1 : 0.28;
     const curR = Math.hypot(camera.position.x, camera.position.z);

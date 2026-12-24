@@ -233,19 +233,19 @@ class SoundEngine {
 
     const now = ctx.currentTime;
 
-    // 1. Sub-drop caldo e cinematografico (112 Hz -> 46 Hz)
+    // 1. Sub-swell caldo e vellutato (98 Hz -> 44 Hz)
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = "sine";
-    sub.frequency.setValueAtTime(112, now);
-    sub.frequency.exponentialRampToValueAtTime(46, now + 0.45);
+    sub.frequency.setValueAtTime(98, now);
+    sub.frequency.exponentialRampToValueAtTime(44, now + 0.65);
     subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.exponentialRampToValueAtTime(0.18, now + 0.018);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    subGain.gain.exponentialRampToValueAtTime(0.135, now + 0.024);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
     sub.connect(subGain);
     subGain.connect(ctx.destination);
     sub.start(now);
-    sub.stop(now + 0.56);
+    sub.stop(now + 0.72);
 
     // 2. Accordo pieno Fmaj9 di risoluzione (celesta + armoniche cristalline)
     const chordMaster = ctx.createGain();
@@ -260,18 +260,22 @@ class SoundEngine {
       this.playReugeTine(freq, start, 0.95 / (idx * 0.14 + 1), pan, chordMaster);
     });
 
-    // 3. Cascata di 14 campanellini / wind-chimes scintillanti verso l'alto
-    for (let i = 0; i < 14; i++) {
-      const start = now + 0.07 + i * 0.048;
-      const chimeFreq = 1400 + ((i * 387) % 2200);
-      const pan = ((i % 2 === 0 ? -1 : 1) * (0.15 + (i / 14) * 0.5));
+    // 3. Glissando cristallino in Fa Lidio (Fmaj9#11) su celesta/campanellini
+    const lydianGliss = [
+      1046.5, 1174.66, 1318.51, 1396.91, 1567.98, 1760.0, 1975.53,
+      2093.0, 2349.32, 2637.02, 2793.83, 3135.96, 3520.0, 3951.07,
+    ];
+    for (let i = 0; i < lydianGliss.length; i++) {
+      const start = now + 0.06 + i * 0.052;
+      const chimeFreq = lydianGliss[i];
+      const pan = -0.45 + (i / (lydianGliss.length - 1)) * 0.9;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(chimeFreq, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.022, start + 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
+      gain.gain.exponentialRampToValueAtTime(0.02, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.05);
 
       osc.connect(gain);
       if (ctx.createStereoPanner) {
@@ -283,7 +287,7 @@ class SoundEngine {
         gain.connect(chordMaster);
       }
       osc.start(start);
-      osc.stop(start + 0.88);
+      osc.stop(start + 1.1);
     }
   }
 
