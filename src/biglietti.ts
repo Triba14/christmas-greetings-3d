@@ -51,7 +51,7 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "bordeaux",
       saluto: "Cara Mamma,",
       messaggio:
-        "Tra mille cose da incastrare tutto l'anno, almeno a Natale vale la regola ufficiale di rallentare e godersi la giornata senza guardare l'orologio.\n\nGrazie per come tieni insieme tutto senza mai farlo pesare. Goditi queste feste come si deve!",
+        "A Natale sembra sempre che tutto funzioni da solo per magia, ma lo sappiamo tutti che dietro c'è una sola regista che tiene in piedi la baracca.\n\nAlmeno per due giorni stacca pure tu e lascia fare agli altri. Buon Natale!",
       ps: "Niente pacchetti materiali quest'anno: l'intelligenza artificiale mi ha assicurato che la mia affascinante presenza basta e avanza (e guai a smentirla)!",
     },
     {
@@ -62,8 +62,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "blu",
       saluto: "Caro Papà,",
       messaggio:
-        "Che sia la volta buona di mettere in pausa tutto il resto, sedersi comodi a tavola e godersi qualche giorno senza imprevisti né corse.\n\nBuon Natale, brinda anche per me e ricarica le batterie come meriti!",
-      ps: "Visto che i regali veri finisci sempre per doverli montare tu, quest'anno ti ho risparmiato la fatica. Un abbraccio digitale, zero viti e zero brugole!",
+        "Con te non servono grandi discorsi, si va dritti al punto.\n\nBuon Natale Pa'! Tieni duro con Gianfranco che in questo fine anno rompe le scatole a lavoro, ma almeno a Natale stacca un po' la testa!",
+      ps: "Niente regali materiali quest'anno: almeno su questo non possiamo litigare. Tanto lo sappiamo che discutiamo sempre, ma alla fine ci vogliamo bene lo stesso!",
     },
     {
       id: "nonnarosetta",
@@ -73,7 +73,7 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "oro",
       saluto: "Cara Nonna Rosetta,",
       messaggio:
-        "Alla fine il bello del Natale è proprio ritrovarsi tutti insieme attorno allo stesso tavolo, fare due chiacchiere con calma e prendersi il tempo che durante l'anno vola sempre via.\n\nBuon Natale di cuore, goditi ogni momento di queste feste!",
+        "Durante l'anno ognuno corre per i fatti suoi, ma a Natale alla fine ci si ritrova sempre tutti attorno allo stesso tavolo.\n\nBuon Natale Nonna, goditi la serata e tutta la banda riunita!",
       ps: "Per quest'anno niente pacchetti da scartare, ma prometto ufficialmente di fare il bis (e il tris) al cenone. Quello vale molto di più!",
     },
     {
@@ -84,8 +84,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "prugna",
       saluto: "Cara Zia Alessandra,",
       messaggio:
-        "Speriamo in un Natale pieno di risate, zero stress e qualche bel brindisi fatto come si deve.\n\nGoditi questi giorni di stacco dalla solita routine e preparati a iniziare l'anno nuovo col piede giusto!",
-      ps: "Volevo farti un regalo fisico, ma l'impatto ambientale era troppo alto... quindi goditi questo capolavoro ecologico, artigianale e 100% virtuale!",
+        "Dopo un anno passato avanti e indietro sul traghetto per Malta tra imbarchi e stress da lavoro, almeno a Natale resta sulla terraferma!\n\nLascia lo stress al porto per qualche giorno e goditi un po' di tregua. Buon Natale zia!",
+      ps: "Niente pacchi pesanti quest'anno: regalo 100% digitale, zero valigie e nessun imbarco da gestire!",
     },
     {
       id: "ziomaurizio",
@@ -95,8 +95,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "bosco",
       saluto: "Caro Zio Maurizio,",
       messaggio:
-        "Il programma ideale per queste feste è semplice: tavola piena, chiacchiere leggere, qualche buona battuta e zero fretta di alzarsi da tavola.\n\nBuon Natale e goditi questi giorni di meritato riposo!",
-      ps: "Non ti ho comprato nulla di fisico per non occuparti spazio in casa: così hai ufficialmente più posto in dispensa per il panettone. Una genialata, vero?",
+        "Anche se sei lontano a Milano e quest'anno non sei al tavolo con noi, la tecnologia almeno a qualcosa serve: accorciare i chilometri e farti arrivare gli auguri in tempo reale.\n\nBuon Natale zio, spero di rivederci presto qui giù e che il 2027 vada alla grande!",
+      ps: "Niente pacchi col corriere: consegna diretta sul telefono fino a Milano, zero traffico in tangenziale e zero attese. Buon Natale zio, e restate sani!",
     },
     {
       id: "ziarossana",
@@ -106,8 +106,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rame",
       saluto: "Cara Zia Rossana,",
       messaggio:
-        "Una pausa vera dalla corsa di tutti i giorni, un po' di bella compagnia e la scusa perfetta per passare finalmente del tempo insieme con calma.\n\nBuon Natale e buone feste, che siano giorni leggeri e piacevoli!",
-      ps: "Niente doni materiali sotto l'albero quest'anno: ho puntato tutto sull'affetto (e sul salvare la sanità mentale dei corrieri il 24 dicembre)!",
+        "Buon Natale zia! Anche quest'anno alla fine ci si ritrova tutti insieme, ed è sempre un piacere vederti in forma e con un passo avanti su tutto.\n\nGoditi questi giorni di festa con i ragazzi di ritorno a casa, che il 2027 ti porti belle cose!",
+      ps: "Niente pacchetti fisici quest'anno: con i tuoi gusti rischiavo di sbagliare sicuro, quindi meglio andare sul digitale che almeno fa sempre bella figura!",
     },
     {
       id: "ziogiovanni",
@@ -117,8 +117,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "blu",
       saluto: "Caro Zio Giovanni,",
       messaggio:
-        "Tra un brindisi e l'altro, ti auguro di staccare davvero la spina in questi giorni e di goderti il lato migliore delle feste: buona compagnia, relax e zero pensieri.\n\nBuon Natale e in alto i calici per l'anno che arriva!",
-      ps: "Il mio regalo per te è 100% digitale e a zero emissioni, ma soprattutto... ti risparmia il sorriso di circostanza di quando scarti l'ennesima cravatta!",
+        "Dopo tutte le sere passate fino a tardi al mercato, a Natale la serranda resta giù e finalmente passi dall'altra parte del bancone: seduto comodo a tavola.\n\nBuon Natale zio, speriamo in un gran 2027... e che il Milan ci faccia arrabbiare un po' meno!",
+      ps: "Niente regali materiali quest'anno: almeno questo è a km 0 e non lo devi caricare in furgone. Per i regali veri speriamo ci pensi il Milan!",
     },
     {
       id: "niccolo",
@@ -128,8 +128,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "ottanio",
       saluto: "Caro Niccolò,",
       messaggio:
-        "Finalmente un po' di giorni off per fare solo quello che ti va, divertirti e goderti le feste senza sveglie e senza fretta.\n\nBuon Natale! Spacca tutto anche nell'anno nuovo!",
-      ps: "L'intelligenza artificiale dice che ormai i veri pro fanno solo regali digitali: zero carta da buttare e un buono valido per una sfida quando vuoi!",
+        "A Natale hai il permesso di chiudere i libri di psicologia e non analizzarci tutti a tavola, anche se qui in famiglia di casi studio ne avresti parecchi.\n\nBuon Natale! Goditi la pausa dai libri e teniamo duro col Milan pure nel 2027.",
+      ps: "Niente regali materiali: prendilo come un esperimento psicologico sul distacco dagli oggetti... e comunque un po' di terapia ci serve già per seguire il Milan!",
     },
     {
       id: "gaia",
@@ -139,8 +139,8 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "rosa",
       saluto: "Cara Gaia,",
       messaggio:
-        "Giorni di festa, zero pensieri e tutta la libertà di godersi il meglio di questo periodo tra risate, relax e belle serate.\n\nBuon Natale! Che sia un'ottima chiusura d'anno e un inizio ancora migliore!",
-      ps: "Quest'anno niente pacchetti da scartare, ma pensa a quanto spazio libero guadagni nell'armadio! Ti voglio bene, anche in alta definizione.",
+        "Ogni tanto scendi da Milano e ti fai rivedere anche qui giù in Sicilia, finalmente!\n\nBuon Natale Gaia, goditi questi giorni di festa senza correre dietro agli orari e in bocca al lupo per tutto quello che verrà nel 2027.",
+      ps: "Niente pacchetti ingombranti quest'anno: almeno quando rifai la valigia per tornare a Milano non devi litigare con la cerniera per farci stare tutto!",
     },
   ],
 };
