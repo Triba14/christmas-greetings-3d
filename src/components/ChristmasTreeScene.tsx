@@ -1,6 +1,7 @@
 import {
   Component,
   type ErrorInfo,
+  type MutableRefObject,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -9,24 +10,46 @@ import {
   useState,
 } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Html, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
+import { Environment, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
+import { Bloom, DepthOfField, EffectComposer, Vignette } from "@react-three/postprocessing";
+import type { DepthOfFieldEffect } from "postprocessing";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type { BigliettoFamiglia, ColoreSigillo } from "../biglietti";
+
+export type IgnitionPhase = "prelude" | "igniting" | "lit";
+
+export interface IgnitionLiveState {
+  phase: IgnitionPhase;
+  hold: number;
+  spiral: number;
+  climax: number;
+}
 
 interface ChristmasTreeSceneProps {
   cards: BigliettoFamiglia[];
   openedIds: Set<string>;
   isModalOpen: boolean;
   focusedCardId: string | null;
+  macroCardId: string | null;
+  ignitionPhase: IgnitionPhase;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   onSelectCard: (card: BigliettoFamiglia) => void;
 }
 
-// Profilo conico armonioso dell'abete (palco più basso a y = -1.78, cima a y = +2.36)
+const TREE_OFFSET_Y = -0.58;
+const TREE_SCALE = 0.93;
+
+const damp = (speed: number, dt: number) => 1 - Math.exp(-speed * Math.min(dt, 0.05));
+
 function getTreeRadiusAtY(y: number): number {
   const h = THREE.MathUtils.clamp((y + 1.78) / 4.14, 0, 1);
   return 1.82 * Math.pow(1 - h, 0.88) + 0.06;
+}
+
+function getEffectiveSpiral(state: IgnitionLiveState): number {
+  if (state.phase === "lit") return 1;
+  return state.spiral;
 }
 
 // ============================================================================
@@ -117,7 +140,6 @@ function createPineSprigTexture(): THREE.CanvasTexture {
     const dy = ey - sy;
     const baseAngle = Math.atan2(dy, dx);
 
-    // Rametto legnoso
     ctx.strokeStyle = "#523522";
     ctx.lineWidth = 4.5;
     ctx.lineCap = "round";
@@ -126,7 +148,6 @@ function createPineSprigTexture(): THREE.CanvasTexture {
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    // Aghi lungo entrambi i lati
     for (let i = 0; i < needleCount; i++) {
       const t = 0.08 + (i / needleCount) * 0.92;
       const px = sx + dx * t;
@@ -141,14 +162,10 @@ function createPineSprigTexture(): THREE.CanvasTexture {
       }
     }
 
-    // Ciuffo terminale
     drawNeedle(ex, ey, baseAngle, maxLen * 0.68, 5.5, "#78c292", "#b0f0c6");
   };
 
-  // Stelo centrale dal basso (256, 492) verso l'alto (256, 52)
   drawStemAndNeedles(256, 492, 256, 52, 42, 74);
-
-  // 4 ramificazioni laterali simmetriche inclinate a ±36°
   drawStemAndNeedles(256, 410, 128, 258, 22, 62);
   drawStemAndNeedles(256, 410, 384, 258, 22, 62);
   drawStemAndNeedles(256, 290, 152, 148, 18, 54);
@@ -187,8 +204,6 @@ function buildCrossedSprigGeometry(): THREE.BufferGeometry {
       const rx = lx * cos;
       const rz = lx * sin;
       positions.push(rx, ly, rz);
-
-      // Normale morbida emisferica verso l'esterno/alto per illuminazione vellutata a 360°
       const n = new THREE.Vector3(rx * 1.3, 0.75, rz * 1.3 + 0.45).normalize();
       normals.push(n.x, n.y, n.z);
       uvs.push(u, v);
@@ -266,9 +281,543 @@ function createLuxuryBaubleTextures(): { bumpMap: THREE.CanvasTexture; roughness
 }
 
 // ============================================================================
-// 1. Tronco, Tappeto Sotto-Albero & 6 Pacchetti Regalo Visibili
+// Illuminazione Dinamica via Refs in useFrame (Zero Re-Render React!)
 // ============================================================================
-function GiftBox({
+function SceneLighting({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const { scene } = useThree();
+  const hemiRef = useRef<THREE.HemisphereLight>(null);
+  const ambientRef = useRef<THREE.AmbientLight>(null);
+  const moonDirRef = useRef<THREE.DirectionalLight>(null);
+  const warmDirRef = useRef<THREE.DirectionalLight>(null);
+  const p0Ref = useRef<THREE.PointLight>(null);
+  const p1Ref = useRef<THREE.PointLight>(null);
+  const p2Ref = useRef<THREE.PointLight>(null);
+  const p3Ref = useRef<THREE.PointLight>(null);
+
+  const cMoonSky = useMemo(() => new THREE.Color("#7da4cc"), []);
+  const cWarmSky = useMemo(() => new THREE.Color("#cfe3d6"), []);
+  const cMoonGnd = useMemo(() => new THREE.Color("#081318"), []);
+  const cWarmGnd = useMemo(() => new THREE.Color("#1a2a1e"), []);
+
+  useFrame((_, dt) => {
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const warmth = THREE.MathUtils.clamp(eff * 1.15, 0, 1);
+    const preWarm = st.hold * 0.22;
+    const factor = damp(10, dt);
+
+    scene.environmentIntensity = THREE.MathUtils.lerp(
+      scene.environmentIntensity,
+      THREE.MathUtils.lerp(0.35, 1.15, warmth),
+      factor
+    );
+
+    if (hemiRef.current) {
+      hemiRef.current.color.lerpColors(cMoonSky, cWarmSky, warmth);
+      hemiRef.current.groundColor.lerpColors(cMoonGnd, cWarmGnd, warmth);
+      hemiRef.current.intensity = THREE.MathUtils.lerp(0.32, 0.58, warmth);
+    }
+    if (ambientRef.current) {
+      ambientRef.current.intensity = THREE.MathUtils.lerp(0.14, 0.34, warmth);
+    }
+    if (moonDirRef.current) {
+      moonDirRef.current.intensity = THREE.MathUtils.lerp(0.95, 0.45, warmth);
+    }
+    if (warmDirRef.current) {
+      warmDirRef.current.intensity = THREE.MathUtils.lerp(0.28, 1.0, warmth);
+    }
+
+    if (p0Ref.current) {
+      p0Ref.current.intensity = 2.2 * Math.max(preWarm * 1.6, THREE.MathUtils.smoothstep(eff, 0.0, 0.35));
+    }
+    if (p1Ref.current) {
+      p1Ref.current.intensity = 2.4 * THREE.MathUtils.smoothstep(eff, 0.14, 0.52);
+    }
+    if (p2Ref.current) {
+      p2Ref.current.intensity = 2.6 * THREE.MathUtils.smoothstep(eff, 0.36, 0.76);
+    }
+    if (p3Ref.current) {
+      p3Ref.current.intensity = 3.0 * THREE.MathUtils.smoothstep(eff, 0.55, 0.96);
+    }
+  });
+
+  return (
+    <>
+      <hemisphereLight ref={hemiRef} args={["#7da4cc", "#081318", 0.32]} />
+      <ambientLight ref={ambientRef} intensity={0.14} color="#dce8e0" />
+      <directionalLight ref={moonDirRef} position={[-4, 7, -3]} intensity={0.95} color="#9ec3eb" />
+      <directionalLight ref={warmDirRef} position={[4.5, 6, 5]} intensity={0.28} color="#fff2db" />
+
+      <pointLight ref={p0Ref} position={[0, -1.6, 2.3]} intensity={0} color="#ffd894" distance={6.0} decay={2} />
+      <pointLight ref={p1Ref} position={[0, -1.2, -2.4]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
+      <pointLight ref={p2Ref} position={[-2.2, 0.2, 2.0]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
+      <pointLight ref={p3Ref} position={[2.2, 0.8, 2.2]} intensity={0} color="#ffca70" distance={6.5} decay={2} />
+    </>
+  );
+}
+
+// ============================================================================
+// 1. Tronco, Tappeto Imperiale in Velluto Ricamato & 17 Regali Boutique 360°
+// ============================================================================
+const SKIRT_BASE_RADIUS = 2.28;
+
+function getSkirtOuterRadius(theta: number, baseRadius = SKIRT_BASE_RADIUS): number {
+  return baseRadius * (1 + 0.014 * Math.cos(theta * 24));
+}
+
+function getSkirtSurfaceY(u: number, theta: number): number {
+  const cushion =
+    0.015 *
+    Math.sin(Math.min(1, u / 0.96) * Math.PI * 0.5) *
+    (1 - THREE.MathUtils.smoothstep(u, 0.92, 1.0));
+  const folds =
+    (Math.sin(theta * 14 + Math.sin(theta * 3) * 0.35) * 0.012 +
+      Math.sin(theta * 28 + 0.7) * 0.004) *
+    THREE.MathUtils.smoothstep(u, 0.16, 0.75) *
+    (1 - THREE.MathUtils.smoothstep(u, 0.9, 1.0));
+  return 0.003 + cushion + folds;
+}
+
+function getSkirtSurfaceYAtXZ(x: number, z: number): number {
+  const theta = Math.atan2(z, x);
+  const u = Math.min(1, Math.hypot(x, z) / getSkirtOuterRadius(theta));
+  return getSkirtSurfaceY(u, theta);
+}
+
+function buildDrapedTreeSkirtGeometry(radialSegs = 44, angularSegs = 144): THREE.BufferGeometry {
+  const cols = angularSegs + 1;
+  const vertCount = (radialSegs + 1) * cols;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  for (let i = 0; i <= radialSegs; i++) {
+    const u = i / radialSegs;
+    for (let j = 0; j <= angularSegs; j++) {
+      const theta = (j / angularSegs) * Math.PI * 2;
+      const r = u * getSkirtOuterRadius(theta);
+      const y = getSkirtSurfaceY(u, theta);
+      const idx = i * cols + j;
+
+      positions[idx * 3] = Math.cos(theta) * r;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = Math.sin(theta) * r;
+
+      uvs[idx * 2] = 0.5 + 0.485 * u * Math.cos(theta);
+      uvs[idx * 2 + 1] = 0.5 - 0.485 * u * Math.sin(theta);
+    }
+  }
+
+  const indices: number[] = [];
+  for (let i = 0; i < radialSegs; i++) {
+    for (let j = 0; j < angularSegs; j++) {
+      const a = i * cols + j;
+      const b = a + 1;
+      const c = (i + 1) * cols + j;
+      const d = c + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createLuxuryTreeSkirtTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  shadowMap: THREE.CanvasTexture;
+  plinthMap: THREE.CanvasTexture;
+} {
+  const size = 1024;
+  const cx = size / 2;
+  const cy = size / 2;
+  const R = size * 0.485;
+
+  const mapCanvas = document.createElement("canvas");
+  mapCanvas.width = size;
+  mapCanvas.height = size;
+  const ctx = mapCanvas.getContext("2d")!;
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext("2d")!;
+
+  // Base velluto cremisi reale
+  const bgGrad = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.02);
+  bgGrad.addColorStop(0, "#691222");
+  bgGrad.addColorStop(0.55, "#4a0b17");
+  bgGrad.addColorStop(0.88, "#32060f");
+  bgGrad.addColorStop(1, "#22040a");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = "#585858";
+  bCtx.fillRect(0, 0, size, size);
+
+  // Micro-trama deterministica del velluto
+  let seed = 135792468;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 18000; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const light = rand() > 0.5;
+    ctx.fillStyle = light ? "rgba(255, 220, 210, 0.032)" : "rgba(0, 0, 0, 0.06)";
+    ctx.fillRect(x, y, 1.5, 1.5);
+    bCtx.fillStyle = light ? "#686868" : "#484848";
+    bCtx.fillRect(x, y, 1.5, 1.5);
+  }
+
+  // Anello damasco jacquard tono su tono (u = 0.40..0.54)
+  for (let k = 0; k < 16; k++) {
+    const angle = (k / 16) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = "rgba(128, 28, 44, 0.26)";
+    ctx.beginPath();
+    ctx.moveTo(R * 0.39, 0);
+    ctx.quadraticCurveTo(R * 0.47, -22, R * 0.54, 0);
+    ctx.quadraticCurveTo(R * 0.47, 22, R * 0.39, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Doppia filigrana oro antico + 24 rombi (u = 0.56 & 0.585)
+  [0.56, 0.585].forEach((u) => {
+    ctx.strokeStyle = "rgba(226, 189, 110, 0.52)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  for (let k = 0; k < 24; k++) {
+    const angle = (k / 24) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx + Math.cos(angle) * R * 0.5725, cy + Math.sin(angle) * R * 0.5725);
+    ctx.rotate(angle);
+    ctx.fillStyle = "rgba(235, 200, 122, 0.65)";
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-5, 0);
+    ctx.lineTo(0, -3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Medaglione stella interno attorno al collare (u = 0.14..0.25)
+  [0.16, 0.23].forEach((u) => {
+    ctx.strokeStyle = "#e7c578";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+
+    bCtx.strokeStyle = "#d0d0d0";
+    bCtx.lineWidth = 2.8;
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    bCtx.stroke();
+  });
+  for (let k = 0; k < 16; k++) {
+    const angle = (k / 16) * Math.PI * 2;
+    ctx.strokeStyle = "rgba(231, 197, 120, 0.78)";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * R * 0.16, cy + Math.sin(angle) * R * 0.16);
+    ctx.lineTo(cx + Math.cos(angle) * R * 0.23, cy + Math.sin(angle) * R * 0.23);
+    ctx.stroke();
+  }
+
+  // Grande Bordo Barocco in Oro Zecchino (u = 0.77..0.97)
+  const pipingRings = [
+    { u: 0.775, w: 3.0, col: "#f2d690" },
+    { u: 0.795, w: 1.8, col: "#c2933c" },
+    { u: 0.948, w: 1.8, col: "#c2933c" },
+    { u: 0.968, w: 3.2, col: "#f2d690" },
+  ];
+  pipingRings.forEach(({ u, w, col }) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    ctx.stroke();
+
+    bCtx.strokeStyle = "#e8e8e8";
+    bCtx.lineWidth = w + 0.8;
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, R * u, 0, Math.PI * 2);
+    bCtx.stroke();
+  });
+
+  // 144 perline dorate lungo u = 0.958
+  for (let p = 0; p < 144; p++) {
+    const a = (p / 144) * Math.PI * 2;
+    const px = cx + Math.cos(a) * R * 0.958;
+    const py = cy + Math.sin(a) * R * 0.958;
+    ctx.fillStyle = "#f7df9d";
+    ctx.beginPath();
+    ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    bCtx.fillStyle = "#f0f0f0";
+    bCtx.beginPath();
+    bCtx.arc(px, py, 2.4, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  // 24 Motivi Barocchi Acanto / Fleur-de-Lis allineati alle 24 smerlature
+  for (let k = 0; k < 24; k++) {
+    const theta = (k / 24) * Math.PI * 2;
+
+    const drawScroll = (targetCtx: CanvasRenderingContext2D, stroke: string, width: number, fill: string) => {
+      targetCtx.save();
+      targetCtx.translate(cx, cy);
+      targetCtx.rotate(theta);
+      targetCtx.strokeStyle = stroke;
+      targetCtx.fillStyle = fill;
+      targetCtx.lineWidth = width;
+      targetCtx.lineCap = "round";
+
+      // Volute a S simmetriche
+      [-1, 1].forEach((side) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(R * 0.805, 0);
+        targetCtx.bezierCurveTo(R * 0.83, side * 26, R * 0.91, side * 12, R * 0.92, side * 42);
+        targetCtx.stroke();
+
+        // Foglia d'alloro laterale
+        targetCtx.beginPath();
+        targetCtx.ellipse(R * 0.855, side * 22, 9, 4, side * 0.55, 0, Math.PI * 2);
+        targetCtx.fill();
+      });
+
+      // Palmetta / Giglio centrale a 3 petali
+      targetCtx.beginPath();
+      targetCtx.moveTo(R * 0.835, 0);
+      targetCtx.quadraticCurveTo(R * 0.885, -11, R * 0.93, 0);
+      targetCtx.quadraticCurveTo(R * 0.885, 11, R * 0.835, 0);
+      targetCtx.fill();
+
+      targetCtx.restore();
+    };
+
+    drawScroll(ctx, "#7a5318", 5.2, "#a87a2a");
+    drawScroll(ctx, "#efd28a", 3.0, "#f5dc99");
+    drawScroll(bCtx, "#f4f4f4", 3.6, "#f4f4f4");
+
+    // Bacca gioiello rubino/smeraldo alla giunzione tra due volute
+    const midTheta = ((k + 0.5) / 24) * Math.PI * 2;
+    const jx = cx + Math.cos(midTheta) * R * 0.875;
+    const jy = cy + Math.sin(midTheta) * R * 0.875;
+    ctx.fillStyle = k % 2 === 0 ? "#b51f32" : "#1b6e49";
+    ctx.beginPath();
+    ctx.arc(jx, jy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#f2d690";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    bCtx.fillStyle = "#ffffff";
+    bCtx.beginPath();
+    bCtx.arc(jx, jy, 4.2, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = 8;
+
+  // Ombra morbida di contatto sotto i pacchi
+  const shadowCanvas = document.createElement("canvas");
+  shadowCanvas.width = 128;
+  shadowCanvas.height = 128;
+  const sCtx = shadowCanvas.getContext("2d")!;
+  const sGrad = sCtx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  sGrad.addColorStop(0, "rgba(8, 3, 5, 0.65)");
+  sGrad.addColorStop(0.55, "rgba(8, 3, 5, 0.34)");
+  sGrad.addColorStop(1, "rgba(8, 3, 5, 0)");
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 128, 128);
+  const shadowMap = new THREE.CanvasTexture(shadowCanvas);
+  shadowMap.colorSpace = THREE.SRGBColorSpace;
+
+  // Plinto sfumato a pavimento senza bordi netti
+  const plinthCanvas = document.createElement("canvas");
+  plinthCanvas.width = 256;
+  plinthCanvas.height = 256;
+  const pCtx = plinthCanvas.getContext("2d")!;
+  const pGrad = pCtx.createRadialGradient(128, 128, 10, 128, 128, 126);
+  pGrad.addColorStop(0, "rgba(10, 22, 16, 0.94)");
+  pGrad.addColorStop(0.84, "rgba(8, 18, 13, 0.86)");
+  pGrad.addColorStop(1, "rgba(5, 11, 8, 0)");
+  pCtx.fillStyle = pGrad;
+  pCtx.fillRect(0, 0, 256, 256);
+  const plinthMap = new THREE.CanvasTexture(plinthCanvas);
+  plinthMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, bumpMap, shadowMap, plinthMap };
+}
+
+function LuxuryTreeSkirt({
+  textures,
+}: {
+  textures: ReturnType<typeof createLuxuryTreeSkirtTextures>;
+}) {
+  const tasselsRef = useRef<THREE.InstancedMesh>(null);
+
+  const { drapedGeo, cordGeo, tasselMatrices } = useMemo(() => {
+    const skirt = buildDrapedTreeSkirtGeometry(44, 144);
+
+    const cordPts: THREE.Vector3[] = [];
+    const cordSteps = 192;
+    for (let i = 0; i < cordSteps; i++) {
+      const t = (i / cordSteps) * Math.PI * 2;
+      const r = getSkirtOuterRadius(t);
+      const y = getSkirtSurfaceY(1, t) + 0.006;
+      cordPts.push(new THREE.Vector3(Math.cos(t) * r, y, Math.sin(t) * r));
+    }
+    const cord = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cordPts, true), 192, 0.012, 8, true);
+
+    const tMats: THREE.Matrix4[] = [];
+    const tasselCount = 48;
+    const up = new THREE.Vector3(0, 1, 0);
+    const radialDir = new THREE.Vector3();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3(1, 1, 1);
+    const m = new THREE.Matrix4();
+
+    for (let k = 0; k < tasselCount; k++) {
+      const theta = (k / tasselCount) * Math.PI * 2;
+      const r = getSkirtOuterRadius(theta) + 0.048;
+      const y = getSkirtSurfaceY(1, theta) + 0.007;
+      pos.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      // Punta del cono verso il cordone interno, frangia svasata verso l'esterno
+      radialDir.set(-Math.cos(theta), 0.04, -Math.sin(theta)).normalize();
+      quat.setFromUnitVectors(up, radialDir);
+      m.compose(pos, quat, scale);
+      tMats.push(m.clone());
+    }
+
+    return { drapedGeo: skirt, cordGeo: cord, tasselMatrices: tMats };
+  }, []);
+
+  useLayoutEffect(() => {
+    const mesh = tasselsRef.current;
+    if (!mesh) return;
+    for (let i = 0; i < tasselMatrices.length; i++) {
+      mesh.setMatrixAt(i, tasselMatrices[i]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [tasselMatrices]);
+
+  return (
+    <group>
+      {/* Ombra morbida sotto-tappeto sul pavimento */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.002, 0]}>
+        <circleGeometry args={[2.56, 96]} />
+        <meshBasicMaterial map={textures.plinthMap} transparent depthWrite={false} />
+      </mesh>
+
+      {/* Tappeto drappeggiato in velluto cremisi ricamato */}
+      <mesh geometry={drapedGeo}>
+        <meshPhysicalMaterial
+          map={textures.map}
+          bumpMap={textures.bumpMap}
+          bumpScale={0.024}
+          roughness={0.88}
+          metalness={0.04}
+          sheen={0.55}
+          sheenRoughness={0.62}
+          sheenColor="#9e2a3b"
+          envMapIntensity={0.42}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Cordone intrecciato in oro zecchino lungo il bordo smerlato */}
+      <mesh geometry={cordGeo}>
+        <meshStandardMaterial color="#e5c06b" metalness={0.88} roughness={0.24} envMapIntensity={1.8} />
+      </mesh>
+
+      {/* 48 nappe dorate in passamaneria 3D */}
+      <instancedMesh ref={tasselsRef} args={[undefined, undefined, tasselMatrices.length]}>
+        <coneGeometry args={[0.015, 0.095, 10]} />
+        <meshStandardMaterial color="#dfb962" metalness={0.84} roughness={0.3} envMapIntensity={1.6} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+function TreeBaseCollar() {
+  return (
+    <group position={[0, 0.01, 0]}>
+      <mesh position={[0, 0.072, 0]}>
+        <cylinderGeometry args={[0.24, 0.34, 0.135, 32]} />
+        <meshStandardMaterial color="#5c401c" metalness={0.86} roughness={0.28} envMapIntensity={1.7} />
+      </mesh>
+      <mesh position={[0, 0.135, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.242, 0.013, 10, 36]} />
+        <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.0} />
+      </mesh>
+      <mesh position={[0, 0.012, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.338, 0.015, 10, 36]} />
+        <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.0} />
+      </mesh>
+    </group>
+  );
+}
+
+function GiftContactShadow({
+  x,
+  z,
+  radiusX,
+  radiusZ,
+  rotationY = 0,
+  map,
+}: {
+  x: number;
+  z: number;
+  radiusX: number;
+  radiusZ: number;
+  rotationY?: number;
+  map: THREE.CanvasTexture;
+}) {
+  const y = getSkirtSurfaceYAtXZ(x, z) + 0.0025;
+  return (
+    <mesh position={[x, y, z]} rotation={[-Math.PI / 2, 0, rotationY]}>
+      <planeGeometry args={[radiusX * 2.5, radiusZ * 2.5]} />
+      <meshBasicMaterial
+        map={map}
+        transparent
+        depthWrite={false}
+        opacity={0.58}
+        polygonOffset
+        polygonOffsetFactor={-1}
+      />
+    </mesh>
+  );
+}
+
+function BoutiqueEnvelopeBox({
   position,
   rotationY,
   size,
@@ -282,28 +831,142 @@ function GiftBox({
   ribbonColor: string;
 }) {
   const [w, h, d] = size;
+  const lidH = Math.min(0.036, h * 0.34);
+  const ribbonX = -w * 0.14;
   return (
-    <group position={[position[0], position[1] + h / 2, position[2]]} rotation={[0, rotationY, 0]}>
-      <mesh>
-        <boxGeometry args={[w, h, d]} />
-        <meshStandardMaterial color={boxColor} roughness={0.5} metalness={0.08} envMapIntensity={0.7} />
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, (h - lidH * 0.35) / 2, 0]}>
+        <boxGeometry args={[w, h - lidH * 0.35, d]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.1} envMapIntensity={0.8} />
       </mesh>
-      <mesh>
-        <boxGeometry args={[w + 0.012, h + 0.012, d * 0.16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.25} metalness={0.86} envMapIntensity={1.6} />
+      <mesh position={[0, h - lidH / 2, 0]}>
+        <boxGeometry args={[w + 0.018, lidH, d + 0.018]} />
+        <meshStandardMaterial color={boxColor} roughness={0.38} metalness={0.14} envMapIntensity={0.9} />
       </mesh>
-      <mesh>
-        <boxGeometry args={[w * 0.16, h + 0.012, d + 0.012]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.25} metalness={0.86} envMapIntensity={1.6} />
+      {/* Fascia nastro asimmetrica */}
+      <mesh position={[ribbonX, h / 2, 0]}>
+        <boxGeometry args={[w * 0.15, h + 0.008, d + 0.026]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.85} envMapIntensity={1.6} />
       </mesh>
-      <mesh position={[-w * 0.1, h / 2 + 0.025, 0]} rotation={[0, 0, 0.35]}>
-        <torusGeometry args={[w * 0.11, 0.014, 8, 16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.88} envMapIntensity={1.7} />
+      <group position={[ribbonX, h + 0.004, 0]}>
+        <RosetteBow y={0} scale={0.76} ribbonColor={ribbonColor} />
+      </group>
+      {/* Sigillo dorato in rilievo */}
+      <mesh position={[w * 0.18, h + 0.004, d * 0.14]}>
+        <cylinderGeometry args={[0.022, 0.022, 0.008, 16]} />
+        <meshStandardMaterial color="#e6c373" roughness={0.22} metalness={0.9} envMapIntensity={1.9} />
       </mesh>
-      <mesh position={[w * 0.1, h / 2 + 0.025, 0]} rotation={[0, 0, -0.35]}>
-        <torusGeometry args={[w * 0.11, 0.014, 8, 16]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.88} envMapIntensity={1.7} />
+    </group>
+  );
+}
+
+function CylindricalBolsterGift({
+  position,
+  rotationY,
+  radius,
+  length,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  radius: number;
+  length: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1] + radius, position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[radius, radius, length, 24]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.12} envMapIntensity={0.85} />
       </mesh>
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[0, 0, side * length * 0.34]}>
+            <torusGeometry args={[radius + 0.003, 0.009, 8, 24]} />
+            <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.65} />
+          </mesh>
+          <mesh
+            position={[0, 0, side * (length / 2 + 0.025)]}
+            rotation={[side * (Math.PI / 2), 0, 0]}
+          >
+            <coneGeometry args={[radius * 1.12, 0.065, 16]} />
+            <meshStandardMaterial color={boxColor} roughness={0.4} metalness={0.16} envMapIntensity={0.9} />
+          </mesh>
+        </group>
+      ))}
+      <RosetteBow y={radius + 0.004} scale={0.72} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+function RosetteBow({
+  y,
+  scale = 1,
+  ribbonColor,
+}: {
+  y: number;
+  scale?: number;
+  ribbonColor: string;
+}) {
+  const mat = (
+    <meshStandardMaterial color={ribbonColor} roughness={0.22} metalness={0.86} envMapIntensity={1.65} />
+  );
+  return (
+    <group position={[0, y, 0]} scale={scale}>
+      {[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((rot, idx) => (
+        <group key={idx} rotation={[0, rot, 0]}>
+          <mesh position={[0.032, 0.015, 0]} rotation={[0.25, 0, -0.38]}>
+            <torusGeometry args={[0.028, 0.0085, 8, 16]} />
+            {mat}
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.018, 0]}>
+        <sphereGeometry args={[0.016, 12, 12]} />
+        {mat}
+      </mesh>
+    </group>
+  );
+}
+
+function SteppedGiftBox({
+  position,
+  rotationY,
+  size,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  size: [number, number, number];
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  const [w, h, d] = size;
+  const lidH = Math.min(0.055, h * 0.22);
+  return (
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      {/* Corpo scatola */}
+      <mesh position={[0, (h - lidH * 0.4) / 2, 0]}>
+        <boxGeometry args={[w, h - lidH * 0.4, d]} />
+        <meshStandardMaterial color={boxColor} roughness={0.48} metalness={0.08} envMapIntensity={0.75} />
+      </mesh>
+      {/* Coperchio leggermente sporgente */}
+      <mesh position={[0, h - lidH / 2, 0]}>
+        <boxGeometry args={[w + 0.022, lidH, d + 0.022]} />
+        <meshStandardMaterial color={boxColor} roughness={0.42} metalness={0.12} envMapIntensity={0.85} />
+      </mesh>
+      {/* Nastri incrociati */}
+      <mesh position={[0, h / 2, 0]}>
+        <boxGeometry args={[w + 0.032, h + 0.01, d * 0.14]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <mesh position={[0, h / 2, 0]}>
+        <boxGeometry args={[w * 0.14, h + 0.01, d + 0.032]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <RosetteBow y={h + 0.004} scale={Math.min(1.1, w * 2.5)} ribbonColor={ribbonColor} />
     </group>
   );
 }
@@ -322,113 +985,326 @@ function CylinderHatBox({
   ribbonColor: string;
 }) {
   return (
-    <group position={[position[0], position[1] + height / 2, position[2]]}>
-      <mesh>
+    <group position={[position[0], position[1], position[2]]}>
+      <mesh position={[0, height / 2, 0]}>
         <cylinderGeometry args={[radius, radius, height, 28]} />
-        <meshStandardMaterial color={boxColor} roughness={0.35} metalness={0.65} envMapIntensity={1.4} />
+        <meshStandardMaterial color={boxColor} roughness={0.35} metalness={0.62} envMapIntensity={1.4} />
       </mesh>
-      {/* Coperchio */}
-      <mesh position={[0, height * 0.4, 0]}>
-        <cylinderGeometry args={[radius + 0.012, radius + 0.012, height * 0.22, 28]} />
-        <meshStandardMaterial color={boxColor} roughness={0.32} metalness={0.72} envMapIntensity={1.5} />
+      <mesh position={[0, height - 0.022, 0]}>
+        <cylinderGeometry args={[radius + 0.015, radius + 0.015, 0.05, 28]} />
+        <meshStandardMaterial color={boxColor} roughness={0.3} metalness={0.7} envMapIntensity={1.5} />
       </mesh>
-      {/* Nastro */}
-      <mesh>
-        <boxGeometry args={[radius * 2 + 0.02, height + 0.016, radius * 0.24]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.28} metalness={0.6} envMapIntensity={1.3} />
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[radius * 2 + 0.034, height + 0.01, radius * 0.2]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.26} metalness={0.72} envMapIntensity={1.45} />
       </mesh>
-      <mesh position={[0, height / 2 + 0.025, 0]}>
-        <torusGeometry args={[radius * 0.24, 0.015, 8, 18]} />
-        <meshStandardMaterial color={ribbonColor} roughness={0.26} metalness={0.75} envMapIntensity={1.5} />
-      </mesh>
+      <RosetteBow y={height + 0.004} scale={0.95} ribbonColor={ribbonColor} />
     </group>
   );
 }
 
-function TreeTrunkAndGifts() {
+function OctagonalGiftBox({
+  position,
+  rotationY,
+  radius,
+  height,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  radius: number;
+  height: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, height / 2, 0]}>
+        <cylinderGeometry args={[radius, radius, height, 8]} />
+        <meshStandardMaterial color={boxColor} roughness={0.44} metalness={0.14} envMapIntensity={0.85} />
+      </mesh>
+      <mesh position={[0, height - 0.022, 0]}>
+        <cylinderGeometry args={[radius + 0.016, radius + 0.016, 0.048, 8]} />
+        <meshStandardMaterial color={boxColor} roughness={0.38} metalness={0.18} envMapIntensity={0.95} />
+      </mesh>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[radius * 1.9 + 0.02, height + 0.01, radius * 0.22]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.85} envMapIntensity={1.6} />
+      </mesh>
+      <RosetteBow y={height + 0.004} scale={0.9} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+
+function TallTowerGiftBox({
+  position,
+  rotationY,
+  width,
+  height,
+  boxColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  width: number;
+  height: number;
+  boxColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={[position[0], position[1], position[2]]} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[width, height, width]} />
+        <meshStandardMaterial color={boxColor} roughness={0.42} metalness={0.12} envMapIntensity={0.85} />
+      </mesh>
+      {/* Fascia orizzontale sul collo superiore */}
+      <mesh position={[0, height * 0.78, 0]}>
+        <boxGeometry args={[width + 0.014, 0.032, width + 0.014]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <mesh position={[0, height / 2, 0]}>
+        <boxGeometry args={[width + 0.01, height + 0.008, width * 0.18]} />
+        <meshStandardMaterial color={ribbonColor} roughness={0.24} metalness={0.86} envMapIntensity={1.6} />
+      </mesh>
+      <RosetteBow y={height + 0.003} scale={0.78} ribbonColor={ribbonColor} />
+    </group>
+  );
+}
+
+function StackedGiftPair({
+  position,
+  rotationY,
+  bottomColor,
+  topColor,
+  ribbonColor,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  bottomColor: string;
+  topColor: string;
+  ribbonColor: string;
+}) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <SteppedGiftBox
+        position={[0, 0, 0]}
+        rotationY={0}
+        size={[0.48, 0.15, 0.36]}
+        boxColor={bottomColor}
+        ribbonColor={ribbonColor}
+      />
+      <SteppedGiftBox
+        position={[0.02, 0.15, 0.01]}
+        rotationY={0.34}
+        size={[0.24, 0.14, 0.22]}
+        boxColor={topColor}
+        ribbonColor={ribbonColor}
+      />
+    </group>
+  );
+}
+
+function TreeTrunkAndGifts({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const lightFrontRef = useRef<THREE.PointLight>(null);
+  const lightBackLeftRef = useRef<THREE.PointLight>(null);
+  const lightBackRightRef = useRef<THREE.PointLight>(null);
+
+  const skirtTextures = useMemo(() => createLuxuryTreeSkirtTextures(), []);
+
+  useFrame(() => {
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const val = 1.65 * Math.max(st.hold * 0.45, THREE.MathUtils.smoothstep(eff, 0, 0.35));
+    if (lightFrontRef.current) lightFrontRef.current.intensity = val;
+    if (lightBackLeftRef.current) lightBackLeftRef.current.intensity = val * 0.92;
+    if (lightBackRightRef.current) lightBackRightRef.current.intensity = val * 0.92;
+  });
+
+  const yAt = getSkirtSurfaceYAtXZ;
+
   return (
     <group>
-      {/* Tronco conico in legno caldo */}
       <mesh position={[0, -0.15, 0]}>
         <cylinderGeometry args={[0.036, 0.23, 4.54, 16]} />
         <meshStandardMaterial color="#422819" roughness={0.9} metalness={0.04} envMapIntensity={0.2} />
       </mesh>
 
-      {/* Tappeto sotto-albero (Tree Skirt) + Pedana + 6 Regali di lusso */}
       <group position={[0, -2.42, 0]}>
-        {/* Tappeto velluto bordeaux scuro */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
-          <circleGeometry args={[2.02, 64]} />
-          <meshStandardMaterial color="#2a0e13" roughness={0.88} metalness={0.05} envMapIntensity={0.25} />
-        </mesh>
-        {/* Anello esterno bosco */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[2.36, 64]} />
-          <meshStandardMaterial color="#081a13" roughness={0.65} metalness={0.2} transparent opacity={0.94} />
-        </mesh>
-        {/* Doppi filetti in oro spazzolato */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[1.99, 2.02, 96]} />
-          <meshBasicMaterial color="#d8b467" transparent opacity={0.58} side={THREE.DoubleSide} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[2.33, 2.35, 96]} />
-          <meshBasicMaterial color="#c9a45c" transparent opacity={0.28} side={THREE.DoubleSide} />
-        </mesh>
+        <LuxuryTreeSkirt textures={skirtTextures} />
+        <TreeBaseCollar />
 
-        {/* 6 pacchetti regalo ben visibili attorno al tronco */}
-        <GiftBox
-          position={[-0.78, 0, 0.92]}
-          rotationY={0.42}
-          size={[0.42, 0.28, 0.36]}
-          boxColor="#881e2b"
-          ribbonColor="#e7c67d"
+        {/* === 17 Pacchi Boutique distribuiti a 360° (6 cluster editoriali) === */}
+
+        {/* Cluster Front-Destra */}
+        <GiftContactShadow x={0.46} z={0.96} radiusX={0.14} radiusZ={0.14} rotationY={-0.24} map={skirtTextures.shadowMap} />
+        <TallTowerGiftBox
+          position={[0.46, yAt(0.46, 0.96), 0.96]}
+          rotationY={-0.24}
+          width={0.18}
+          height={0.39}
+          boxColor="#f3e8d4"
+          ribbonColor="#9e2230"
         />
-        <GiftBox
-          position={[0.82, 0, 0.84]}
-          rotationY={-0.38}
-          size={[0.36, 0.34, 0.34]}
-          boxColor="#f2e7d3"
-          ribbonColor="#a32635"
-        />
+        <GiftContactShadow x={0.14} z={1.25} radiusX={0.21} radiusZ={0.21} map={skirtTextures.shadowMap} />
         <CylinderHatBox
-          position={[0.14, 0, 1.15]}
+          position={[0.14, yAt(0.14, 1.25), 1.25]}
+          radius={0.2}
+          height={0.23}
+          boxColor="#c79d4c"
+          ribbonColor="#164f37"
+        />
+        <GiftContactShadow x={0.88} z={0.86} radiusX={0.26} radiusZ={0.21} rotationY={-0.36} map={skirtTextures.shadowMap} />
+        <StackedGiftPair
+          position={[0.88, yAt(0.88, 0.86), 0.86]}
+          rotationY={-0.36}
+          bottomColor="#182d52"
+          topColor="#382218"
+          ribbonColor="#e6c373"
+        />
+        <GiftContactShadow x={0.58} z={1.38} radiusX={0.23} radiusZ={0.17} rotationY={0.28} map={skirtTextures.shadowMap} />
+        <BoutiqueEnvelopeBox
+          position={[0.58, yAt(0.58, 1.38), 1.38]}
+          rotationY={0.28}
+          size={[0.42, 0.11, 0.28]}
+          boxColor="#134630"
+          ribbonColor="#ebd08d"
+        />
+
+        {/* Cluster Front-Sinistra */}
+        <GiftContactShadow x={-0.38} z={1.16} radiusX={0.2} radiusZ={0.2} rotationY={0.28} map={skirtTextures.shadowMap} />
+        <OctagonalGiftBox
+          position={[-0.38, yAt(-0.38, 1.16), 1.16]}
+          rotationY={0.28}
+          radius={0.18}
+          height={0.21}
+          boxColor="#522040"
+          ribbonColor="#ebc49f"
+        />
+        <GiftContactShadow x={-0.9} z={0.86} radiusX={0.24} radiusZ={0.21} rotationY={0.44} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[-0.9, yAt(-0.9, 0.86), 0.86]}
+          rotationY={0.44}
+          size={[0.42, 0.28, 0.36]}
+          boxColor="#8c1d2b"
+          ribbonColor="#faf0da"
+        />
+        <GiftContactShadow x={-0.52} z={0.72} radiusX={0.13} radiusZ={0.13} rotationY={0.32} map={skirtTextures.shadowMap} />
+        <TallTowerGiftBox
+          position={[-0.52, yAt(-0.52, 0.72), 0.72]}
+          rotationY={0.32}
+          width={0.16}
+          height={0.35}
+          boxColor="#184a34"
+          ribbonColor="#e5c172"
+        />
+
+        {/* Cluster Fianco Ovest (Sinistra) */}
+        <GiftContactShadow x={-1.24} z={0.1} radiusX={0.2} radiusZ={0.21} rotationY={0.26} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[-1.24, yAt(-1.24, 0.1), 0.1]}
+          rotationY={0.26}
+          size={[0.34, 0.22, 0.36]}
+          boxColor="#9c5834"
+          ribbonColor="#faf0dc"
+        />
+        <GiftContactShadow x={-1.12} z={-0.46} radiusX={0.2} radiusZ={0.2} map={skirtTextures.shadowMap} />
+        <CylinderHatBox
+          position={[-1.12, yAt(-1.12, -0.46), -0.46]}
+          radius={0.19}
+          height={0.25}
+          boxColor="#1b3159"
+          ribbonColor="#f2dfb3"
+        />
+        <GiftContactShadow x={-1.48} z={-0.22} radiusX={0.12} radiusZ={0.22} rotationY={0.18} map={skirtTextures.shadowMap} />
+        <CylindricalBolsterGift
+          position={[-1.48, yAt(-1.48, -0.22), -0.22]}
+          rotationY={0.18}
+          radius={0.082}
+          length={0.36}
+          boxColor="#f4ead7"
+          ribbonColor="#8c1d2b"
+        />
+
+        {/* Cluster Retro-Sinistra */}
+        <GiftContactShadow x={-0.74} z={-0.92} radiusX={0.22} radiusZ={0.19} rotationY={-0.52} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[-0.74, yAt(-0.74, -0.92), -0.92]}
+          rotationY={-0.52}
+          size={[0.38, 0.26, 0.32]}
+          boxColor="#f3e8d4"
+          ribbonColor="#8c1d2b"
+        />
+        <GiftContactShadow x={-0.32} z={-0.94} radiusX={0.13} radiusZ={0.13} rotationY={0.18} map={skirtTextures.shadowMap} />
+        <TallTowerGiftBox
+          position={[-0.32, yAt(-0.32, -0.94), -0.94]}
+          rotationY={0.18}
+          width={0.17}
+          height={0.37}
+          boxColor="#6e1523"
+          ribbonColor="#e6c373"
+        />
+
+        {/* Cluster Retro / Nord-Est */}
+        <GiftContactShadow x={0.16} z={-1.26} radiusX={0.26} radiusZ={0.21} rotationY={2.75} map={skirtTextures.shadowMap} />
+        <StackedGiftPair
+          position={[0.16, yAt(0.16, -1.26), -1.26]}
+          rotationY={2.75}
+          bottomColor="#841b28"
+          topColor="#f5ebd6"
+          ribbonColor="#e5c170"
+        />
+        <GiftContactShadow x={0.74} z={-0.96} radiusX={0.22} radiusZ={0.22} rotationY={0.5} map={skirtTextures.shadowMap} />
+        <OctagonalGiftBox
+          position={[0.74, yAt(0.74, -0.96), -0.96]}
+          rotationY={0.5}
           radius={0.21}
           height={0.24}
-          boxColor="#c89f4e"
-          ribbonColor="#faf3e3"
+          boxColor="#557564"
+          ribbonColor="#f0d592"
         />
-        <GiftBox
-          position={[0.68, 0, -0.94]}
-          rotationY={0.72}
-          size={[0.44, 0.26, 0.34]}
-          boxColor="#174c35"
-          ribbonColor="#e2c27a"
-        />
-        <GiftBox
-          position={[-0.68, 0, -0.88]}
-          rotationY={-0.55}
-          size={[0.32, 0.3, 0.32]}
-          boxColor="#b89143"
-          ribbonColor="#faf3e3"
-        />
-        <GiftBox
-          position={[-1.18, 0, 0.06]}
-          rotationY={0.22}
-          size={[0.3, 0.22, 0.36]}
-          boxColor="#efe3ce"
-          ribbonColor="#1b593e"
+        <GiftContactShadow x={0.58} z={-1.38} radiusX={0.21} radiusZ={0.16} rotationY={-0.42} map={skirtTextures.shadowMap} />
+        <BoutiqueEnvelopeBox
+          position={[0.58, yAt(0.58, -1.38), -1.38]}
+          rotationY={-0.42}
+          size={[0.38, 0.11, 0.26]}
+          boxColor="#c79d4c"
+          ribbonColor="#fbf3e2"
         />
 
-        {/* Luce calda dedicata sotto-chioma per illuminare tronco e regali */}
-        <pointLight position={[0, 0.37, 0.5]} color="#ffc978" intensity={1.9} distance={3.5} decay={2} />
+        {/* Cluster Fianco Est (Destra) */}
+        <GiftContactShadow x={1.26} z={0.08} radiusX={0.19} radiusZ={0.19} rotationY={-0.68} map={skirtTextures.shadowMap} />
+        <SteppedGiftBox
+          position={[1.26, yAt(1.26, 0.08), 0.08]}
+          rotationY={-0.68}
+          size={[0.32, 0.24, 0.32]}
+          boxColor="#164f37"
+          ribbonColor="#e2c27a"
+        />
+        <GiftContactShadow x={1.08} z={-0.44} radiusX={0.19} radiusZ={0.19} map={skirtTextures.shadowMap} />
+        <CylinderHatBox
+          position={[1.08, yAt(1.08, -0.44), -0.44]}
+          radius={0.175}
+          height={0.21}
+          boxColor="#4d1d3b"
+          ribbonColor="#f0d399"
+        />
+
+        {/* 3 luci calde sotto-chioma distribuite a 120° */}
+        <pointLight ref={lightFrontRef} position={[0, 0.48, 1.05]} color="#ffcf82" intensity={0} distance={3.9} decay={1.9} />
+        <pointLight ref={lightBackLeftRef} position={[-0.92, 0.48, -0.54]} color="#ffd594" intensity={0} distance={3.9} decay={1.9} />
+        <pointLight ref={lightBackRightRef} position={[0.92, 0.48, -0.54]} color="#ffc978" intensity={0} distance={3.9} decay={1.9} />
       </group>
     </group>
   );
 }
 
 // ============================================================================
-// 2. Chioma Botanica Morbida di Abete Nordmann (Rami + 3.200 Rametti Aghi)
+// 2. Chioma Botanica Morbida di Abete Nordmann
 // ============================================================================
 function RealisticFirFoliage() {
   const foliageRef = useRef<THREE.InstancedMesh>(null);
@@ -476,7 +1352,6 @@ function RealisticFirFoliage() {
         const branchLen = maxR * (0.94 + rand() * 0.09);
         const droop = THREE.MathUtils.lerp(-0.16, 0.14, Math.pow(h, 1.1));
 
-        // Ramo strutturale interno in legno
         const startPos = new THREE.Vector3(cosA * 0.04, yBase + 0.03, sinA * 0.04);
         const endPos = new THREE.Vector3(cosA * branchLen * 0.78, yBase + droop * 0.7, sinA * branchLen * 0.78);
         const branchMid = startPos.clone().add(endPos).multiplyScalar(0.5);
@@ -487,7 +1362,6 @@ function RealisticFirFoliage() {
         matrix.compose(branchMid, quat, scaleVec);
         wMats.push(matrix.clone());
 
-        // Rametti botanici lungo il ramo
         const sprigsPerBranch = Math.max(4, Math.round(THREE.MathUtils.lerp(12, 4, h)));
         const baseScale = THREE.MathUtils.lerp(1.22, 0.56, h);
 
@@ -530,7 +1404,6 @@ function RealisticFirFoliage() {
       }
     }
 
-    // Ciuffo apicale morbido attorno alla punta
     for (let k = 0; k < 14; k++) {
       const a = (k / 14) * Math.PI * 2;
       pos.set(Math.cos(a) * 0.02, 2.24, Math.sin(a) * 0.02);
@@ -567,13 +1440,11 @@ function RealisticFirFoliage() {
 
   return (
     <group>
-      {/* Rami legnosi interni */}
       <instancedMesh ref={woodRef} args={[undefined, undefined, woodMatrices.length]}>
         <cylinderGeometry args={[0.01, 0.022, 1, 6]} />
         <meshStandardMaterial color="#4a2e1d" roughness={0.9} metalness={0.04} envMapIntensity={0.2} />
       </instancedMesh>
 
-      {/* Rametti botanici di aghi d'abete */}
       <instancedMesh ref={foliageRef} args={[sprigGeo, undefined, foliageMatrices.length]}>
         <meshStandardMaterial
           map={sprigTexture}
@@ -590,46 +1461,74 @@ function RealisticFirFoliage() {
 }
 
 // ============================================================================
-// 3. Lucine a Doppio Livello Ordinato + Ghirlanda di Perle a Festoni Morbidi
+// 3. Lucine Sincronizzate con l'Onda d'Accensione + Ghirlanda di Perle
 // ============================================================================
 const FAIRY_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uIgnitionY;
+  uniform float uClimax;
   attribute float aScale;
   attribute float aPhase;
   varying float vTwinkle;
+  varying float vPosY;
 
   void main() {
+    vPosY = position.y;
     vTwinkle = 0.68 + 0.32 * sin(uTime * 2.2 + aPhase);
+    float lit = smoothstep(position.y - 0.28, position.y + 0.05, uIgnitionY);
+    float flash = exp(-pow((uIgnitionY - position.y) * 3.2, 2.0));
+    float crownY = mix(2.85, -2.15, smoothstep(0.0, 0.65, uClimax));
+    float crownFlash = (uClimax > 0.001 && uClimax < 0.99)
+      ? exp(-pow((position.y - crownY) * 2.2, 2.0)) * sin(min(1.0, uClimax / 0.78) * 3.14159)
+      : 0.0;
+
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle);
+    gl_PointSize = aScale * uPixelRatio * (90.0 / -mvPosition.z) * (0.9 + 0.18 * vTwinkle + flash * 0.65 + crownFlash * 0.95) * max(0.01, lit);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const FAIRY_FRAGMENT = /* glsl */ `
   uniform float uOpenedRatio;
+  uniform float uIgnitionY;
+  uniform float uClimax;
   varying float vTwinkle;
+  varying float vPosY;
 
   void main() {
+    float lit = smoothstep(vPosY - 0.28, vPosY + 0.05, uIgnitionY);
+    if (lit < 0.01) discard;
+
     float dist = length(gl_PointCoord - vec2(0.5));
     if (dist > 0.5) discard;
 
     float halo = pow(1.0 - dist * 2.0, 2.5);
     float core = smoothstep(0.22, 0.0, dist);
+    float flash = exp(-pow((uIgnitionY - vPosY) * 3.2, 2.0)) * 0.85;
+    float crownY = mix(2.85, -2.15, smoothstep(0.0, 0.65, uClimax));
+    float crownFlash = (uClimax > 0.001 && uClimax < 0.99)
+      ? exp(-pow((vPosY - crownY) * 2.2, 2.0)) * sin(min(1.0, uClimax / 0.78) * 3.14159) * 1.45
+      : 0.0;
 
     vec3 warmAmber = vec3(1.5, 1.05, 0.42);
     vec3 warmWhite = vec3(2.4, 1.85, 1.05);
 
-    float boost = 1.0 + uOpenedRatio * 0.38;
+    float boost = 1.0 + uOpenedRatio * 0.38 + flash + crownFlash;
     vec3 col = (warmAmber * halo * 1.15 + warmWhite * core * 1.35) * (0.78 + 0.45 * vTwinkle) * boost;
-    float alpha = clamp(halo * 0.9 + core, 0.0, 1.0);
+    float alpha = clamp((halo * 0.9 + core) * lit, 0.0, 1.0);
 
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
-function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
+function WarmFairyLightsAndGarland({
+  openedRatio,
+  ignitionStateRef,
+}: {
+  openedRatio: number;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
   const materialRef = useRef<THREE.ShaderMaterial>(null);
   const beadsRef = useRef<THREE.InstancedMesh>(null);
 
@@ -648,12 +1547,11 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       return seed / 4294967296;
     };
 
-    // 9 festoni simmetrici a catenaria (10 archetti per giro)
     const turns = 9.0;
     for (let i = 0; i < outerCount; i++) {
       const t = i / (outerCount - 1);
       const angle = t * Math.PI * 2 * turns;
-      const arch = Math.abs(Math.sin(angle * 5.0)); // 10 archetti regolari per giro
+      const arch = Math.abs(Math.sin(angle * 5.0));
       const swag = -0.075 * (1 - arch);
       const y = 2.28 - t * 4.02 + swag;
       const r = getTreeRadiusAtY(y) + 0.035;
@@ -666,7 +1564,6 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       phases[i] = rand() * Math.PI * 2;
     }
 
-    // 95 lucine calde interne vicino al tronco (0.28..0.52 * R) per profondità calda
     for (let j = 0; j < innerCount; j++) {
       const idx = outerCount + j;
       const h = (j + 0.5) / innerCount;
@@ -691,9 +1588,10 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
       uTime: { value: 0 },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uOpenedRatio: { value: 0 },
+      uIgnitionY: { value: -2.3 },
+      uClimax: { value: 0 },
     };
 
-    // Ghirlanda di perle d'oro: 7 ordini regolari a festoni morbidi (10 archetti per giro)
     const beadCount = 240;
     const bMats: THREE.Matrix4[] = [];
     const m = new THREE.Matrix4();
@@ -726,13 +1624,19 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
     mesh.instanceMatrix.needsUpdate = true;
   }, [beadMatrices]);
 
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (!materialRef.current) return;
+    const st = ignitionStateRef.current;
+    const eff = getEffectiveSpiral(st);
+    const targetY = st.phase === "lit" ? 3.2 : THREE.MathUtils.lerp(-2.3, 3.2, eff);
+
     materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
+    materialRef.current.uniforms.uIgnitionY.value = targetY;
+    materialRef.current.uniforms.uClimax.value = st.climax;
     materialRef.current.uniforms.uOpenedRatio.value = THREE.MathUtils.lerp(
       materialRef.current.uniforms.uOpenedRatio.value,
       openedRatio,
-      0.04
+      damp(4, dt)
     );
   });
 
@@ -766,12 +1670,158 @@ function WarmFairyLightsAndGarland({ openedRatio }: { openedRatio: number }) {
 }
 
 // ============================================================================
+// Spirale 3D di Polvere d'Oro Ascendente Continua ("Hold to Ignite")
+// ============================================================================
+const SPIRAL_VERTEX = /* glsl */ `
+  uniform float uPixelRatio;
+  attribute float aSize;
+  attribute float aAlpha;
+  varying float vAlpha;
+
+  void main() {
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (135.0 / -mvPos.z);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const SPIRAL_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    float d = length(gl_PointCoord - vec2(0.5));
+    if (d > 0.5) discard;
+    float soft = pow(1.0 - d * 2.0, 2.0);
+    vec3 gold = vec3(2.3, 1.75, 0.78);
+    gl_FragColor = vec4(gold * (0.8 + soft), soft * vAlpha);
+  }
+`;
+
+function IgnitionSpiralWave({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const count = 140;
+  const lightRef = useRef<THREE.PointLight>(null);
+  const pointsRef = useRef<THREE.Points>(null);
+
+  const { geo, positions, alphas, sizes, uniforms } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const alp = new Float32Array(count);
+    const sz = new Float32Array(count);
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
+    g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+
+    return {
+      geo: g,
+      positions: pos,
+      alphas: alp,
+      sizes: sz,
+      uniforms: {
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      },
+    };
+  }, []);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const st = ignitionStateRef.current;
+    const tailDrain = st.phase === "lit" && st.climax > 0.001 && st.climax < 0.24;
+    const active =
+      st.phase === "igniting" ||
+      (st.phase === "prelude" && st.spiral > 0.005) ||
+      tailDrain;
+
+    if (pointsRef.current) {
+      pointsRef.current.visible = active;
+    }
+
+    if (!active) {
+      if (lightRef.current) lightRef.current.intensity = 0;
+      return;
+    }
+
+    const headProgress = tailDrain ? 1.0 + (st.climax / 0.24) * 0.26 : st.spiral;
+    const turns = 3.5;
+
+    for (let i = 0; i < count; i++) {
+      const trailOffset = i / count;
+      const p = headProgress - trailOffset * 0.24;
+      if (p < 0 || p > 1.02) {
+        alphas[i] = 0;
+        continue;
+      }
+      const clampedP = THREE.MathUtils.clamp(p, 0, 1);
+      const y = THREE.MathUtils.lerp(-1.85, 2.86, clampedP);
+      const baseR =
+        clampedP > 0.9
+          ? THREE.MathUtils.lerp(getTreeRadiusAtY(y) + 0.14, 0.03, (clampedP - 0.9) * 10)
+          : getTreeRadiusAtY(y) + 0.14;
+      const angle = clampedP * Math.PI * 2 * turns + t * 1.4;
+      const jitter = Math.sin(i * 12.7 + t * 6) * 0.045 * trailOffset;
+
+      positions[i * 3] = Math.cos(angle) * (baseR + jitter);
+      positions[i * 3 + 1] = y + Math.cos(i * 7.3 + t * 5) * 0.04 * trailOffset;
+      positions[i * 3 + 2] = Math.sin(angle) * (baseR + jitter);
+
+      const phaseFade = tailDrain
+        ? 0.95 * (1 - st.climax / 0.24)
+        : st.phase === "igniting"
+          ? 0.95
+          : 0.8 * Math.min(1, st.hold * 1.4);
+      alphas[i] = (1 - trailOffset) * phaseFade;
+      sizes[i] = (1 - trailOffset * 0.65) * 1.65;
+    }
+
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+
+    if (lightRef.current) {
+      const clampedHead = Math.min(1, headProgress);
+      const hy = THREE.MathUtils.lerp(-1.85, 2.86, clampedHead);
+      const hr = getTreeRadiusAtY(hy) + 0.22;
+      const ha = clampedHead * Math.PI * 2 * turns + t * 1.4;
+      lightRef.current.position.set(Math.cos(ha) * hr, hy, Math.sin(ha) * hr);
+      lightRef.current.intensity = tailDrain
+        ? 4.2 * (1 - st.climax / 0.24)
+        : st.phase === "igniting"
+          ? 4.2
+          : 2.6 * st.hold;
+    }
+  });
+
+  return (
+    <group>
+      <pointLight ref={lightRef} color="#ffd982" distance={4.5} decay={2} intensity={0} />
+      <points ref={pointsRef} geometry={geo} frustumCulled={false} visible={false}>
+        <shaderMaterial
+          vertexShader={SPIRAL_VERTEX}
+          fragmentShader={SPIRAL_FRAGMENT}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+    </group>
+  );
+}
+
+// ============================================================================
 // 4. Ornamenti Secondari a 2 Profondità (Anti-Collisione con Palline Famiglia)
 // ============================================================================
 interface OrnamentPlacement {
   card: BigliettoFamiglia;
   hookPosition: [number, number, number];
-  ballCenter: THREE.Vector3;
+  ballCenterLocal: THREE.Vector3;
+  worldBallCenter: THREE.Vector3;
+  radialDir: THREE.Vector3;
   scaleFactor: number;
   azimuth: number;
 }
@@ -801,9 +1851,8 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
     const s = new THREE.Vector3();
 
     const isClearOfFamily = (pos: THREE.Vector3) =>
-      placements.every((pl) => pl.ballCenter.distanceTo(pos) >= 0.42);
+      placements.every((pl) => pl.ballCenterLocal.distanceTo(pos) >= 0.42);
 
-    // 22 sfere medie interne satinate (0.58 * R)
     for (let i = 0; i < 22; i++) {
       const t = 0.08 + (i / 21) * 0.82;
       const y = -1.65 + t * 3.55;
@@ -818,7 +1867,6 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
       mCols.push(midPalette[i % midPalette.length]);
     }
 
-    // ~34 micro-decorazioni esterne (0.90 * R) filtrate da collisioni
     for (let i = 0; i < 42 && tMats.length < 34; i++) {
       const t = 0.06 + (i / 41) * 0.86;
       const y = -1.68 + t * 3.7;
@@ -874,39 +1922,186 @@ function LayeredSecondaryBaubles({ placements }: { placements: OrnamentPlacement
 }
 
 // ============================================================================
-// 5. Puntale Architettonico: Stella di Betlemme 3D Sfaccettata + Finial + Spirale
+// 5. Stella Polare "Alta Gioielleria" (Swarovski × Cartier)
 // ============================================================================
-function ApexStar() {
-  const starGroupRef = useRef<THREE.Group>(null);
+const STAR_CENTER_Y = 2.86;
 
-  const spiralGeo = useMemo(() => {
+function buildFacetedStarRayGeometry(
+  length: number,
+  halfW: number,
+  halfD: number,
+  waistFrac = 0.22
+): THREE.BufferGeometry {
+  const yW = length * waistFrac;
+  const B: [number, number, number] = [0, 0.018, 0];
+  const T: [number, number, number] = [0, length, 0];
+  const E: [number, number, number] = [halfW, yW, 0];
+  const F: [number, number, number] = [0, yW, halfD];
+  const W: [number, number, number] = [-halfW, yW, 0];
+  const K: [number, number, number] = [0, yW, -halfD];
+
+  const verts = new Float32Array([
+    // Upper 4 diamond bevels
+    ...T, ...F, ...E,
+    ...T, ...W, ...F,
+    ...T, ...K, ...W,
+    ...T, ...E, ...K,
+    // Lower 4 diamond bevels
+    ...B, ...E, ...F,
+    ...B, ...F, ...W,
+    ...B, ...W, ...K,
+    ...B, ...K, ...E,
+  ]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(verts, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const STAR_CORONA_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const STAR_CORONA_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  varying vec2 vUv;
+
+  void main() {
+    if (uIntensity <= 0.01) discard;
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float breath = 0.88 + 0.12 * sin(uTime * 2.1);
+    float radial = exp(-r * 5.2) * 0.36;
+    float vNeedle = exp(-abs(vUv.x) * 46.0) * exp(-abs(vUv.y) * 3.1) * 0.52;
+    float hNeedle = exp(-abs(vUv.y) * 46.0) * exp(-abs(vUv.x) * 3.6) * 0.42;
+
+    vec2 p45 = vec2(vUv.x - vUv.y, vUv.x + vUv.y) * 0.7071;
+    float diag = (
+      exp(-abs(p45.x) * 58.0) * exp(-abs(p45.y) * 5.4) +
+      exp(-abs(p45.y) * 58.0) * exp(-abs(p45.x) * 5.4)
+    ) * 0.24;
+
+    float edgeFade = smoothstep(1.0, 0.7, r);
+    float val = (radial + vNeedle + hNeedle + diag) * breath * uIntensity * edgeFade;
+    vec3 col = mix(vec3(2.2, 1.65, 0.78), vec3(3.1, 2.7, 2.05), clamp(radial * 1.4, 0.0, 1.0)) * val;
+
+    gl_FragColor = vec4(col, clamp(val, 0.0, 1.0));
+  }
+`;
+
+function ApexStar({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const starGroupRef = useRef<THREE.Group>(null);
+  const filamentMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const coronaMeshRef = useRef<THREE.Mesh>(null);
+  const coronaMatRef = useRef<THREE.ShaderMaterial>(null);
+  const starLightRef = useRef<THREE.PointLight>(null);
+
+  const {
+    spiralGeo,
+    northGeo,
+    southGeo,
+    cardinalXYGeo,
+    cardinalYZGeo,
+    diagXYGeo,
+    diagYZGeo,
+    spatialGeo,
+    crystalGeo,
+    dropletAngles,
+    prongAngles,
+    coronaUniforms,
+  } = useMemo(() => {
     const pts: THREE.Vector3[] = [];
     const steps = 64;
     const turns = 4.5;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const y = 2.24 + t * 0.2;
-      const r = THREE.MathUtils.lerp(0.085, 0.032, t);
+      const y = 2.24 + t * 0.22;
+      const r = THREE.MathUtils.lerp(0.084, 0.028, t);
       const a = t * Math.PI * 2 * turns;
       pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
     }
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.006, 8, false);
+    const coil = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.0055, 8, false);
+
+    const crystal = new THREE.IcosahedronGeometry(0.082, 0).toNonIndexed();
+    crystal.computeVertexNormals();
+
+    return {
+      spiralGeo: coil,
+      northGeo: buildFacetedStarRayGeometry(0.44, 0.048, 0.028),
+      southGeo: buildFacetedStarRayGeometry(0.46, 0.045, 0.027),
+      cardinalXYGeo: buildFacetedStarRayGeometry(0.36, 0.043, 0.026),
+      cardinalYZGeo: buildFacetedStarRayGeometry(0.33, 0.04, 0.024),
+      diagXYGeo: buildFacetedStarRayGeometry(0.23, 0.028, 0.018),
+      diagYZGeo: buildFacetedStarRayGeometry(0.21, 0.025, 0.016),
+      spatialGeo: buildFacetedStarRayGeometry(0.18, 0.021, 0.015),
+      crystalGeo: crystal,
+      dropletAngles: Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4 + Math.PI / 8),
+      prongAngles: Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4),
+      coronaUniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: 0 },
+      },
+    };
   }, []);
 
-  useFrame((state) => {
-    if (!starGroupRef.current) return;
-    starGroupRef.current.rotation.y = state.clock.elapsedTime * 0.34;
+  useFrame((state, dt) => {
+    const t = state.clock.elapsedTime;
+    if (starGroupRef.current) {
+      starGroupRef.current.rotation.y = t * 0.26;
+    }
+
+    const eff = getEffectiveSpiral(ignitionStateRef.current);
+    const litRatio = THREE.MathUtils.smoothstep(eff, 0.84, 1.0);
+
+    if (filamentMatRef.current) {
+      let targetIntensity = 0.08;
+      if (eff >= 0.85) {
+        const tAfter = (eff - 0.85) / 0.15;
+        const flare = Math.sin(Math.min(1, tAfter) * Math.PI) * 1.9;
+        targetIntensity = 2.8 + 0.35 * Math.sin(t * 2.2) + flare;
+      }
+      filamentMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
+        filamentMatRef.current.emissiveIntensity,
+        targetIntensity,
+        damp(10, dt)
+      );
+    }
+
+    if (coronaMeshRef.current && coronaMatRef.current) {
+      coronaMeshRef.current.quaternion.copy(state.camera.quaternion);
+      coronaMatRef.current.uniforms.uTime.value = t;
+      coronaMatRef.current.uniforms.uIntensity.value = THREE.MathUtils.lerp(
+        coronaMatRef.current.uniforms.uIntensity.value,
+        litRatio,
+        damp(5, dt)
+      );
+    }
+
+    if (starLightRef.current) {
+      starLightRef.current.intensity = 2.6 * litRatio;
+    }
   });
 
   const gold24kProps = {
     color: "#f6d57e",
-    metalness: 0.95,
-    roughness: 0.14,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 2.5,
-    emissive: "#b88424",
-    emissiveIntensity: 0.28,
+    metalness: 0.96,
+    roughness: 0.12,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 2.7,
+    emissive: "#a8741e",
+    emissiveIntensity: 0.18,
   };
 
   const diagRotations: Array<[number, number, number]> = [
@@ -925,110 +2120,518 @@ function ApexStar() {
 
   return (
     <group>
+      {/* Spirale dorata d'innesto */}
       <mesh geometry={spiralGeo}>
         <meshStandardMaterial color="#d8b25e" metalness={0.92} roughness={0.2} envMapIntensity={2.1} />
       </mesh>
 
-      {/* Fuso / Finial vittoriano */}
-      <group position={[0, 2.51, 0]}>
-        <mesh position={[0, -0.06, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.036, 0.008, 10, 24]} />
-          <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
-        </mesh>
-        <mesh scale={[1, 1.35, 1]}>
-          <sphereGeometry args={[0.048, 24, 24]} />
+      {/* Stelo a calice scanalato */}
+      <group position={[0, 2.52, 0]}>
+        <mesh>
+          <cylinderGeometry args={[0.016, 0.034, 0.18, 16]} />
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, 0.065, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.032, 0.007, 10, 24]} />
+        <mesh position={[0, -0.075, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.034, 0.007, 10, 24]} />
+          <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
+        </mesh>
+        <mesh position={[0, 0.075, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.024, 0.006, 10, 24]} />
           <meshStandardMaterial color="#e6c373" metalness={0.92} roughness={0.18} envMapIntensity={2.2} />
         </mesh>
       </group>
 
-      {/* Stella di Betlemme 3D Multi-Sfaccettata */}
-      <group ref={starGroupRef} position={[0, 2.8, 0]}>
+      {/* Stella Polare multi-piano a 18 lame sfaccettate */}
+      <group ref={starGroupRef} position={[0, STAR_CENTER_Y, 0]}>
+        {/* Filamento incandescente interno */}
         <mesh>
-          <octahedronGeometry args={[0.068, 0]} />
+          <icosahedronGeometry args={[0.046, 1]} />
           <meshStandardMaterial
-            color="#fff8e0"
-            emissive="#ffe08a"
-            emissiveIntensity={2.5}
+            ref={filamentMatRef}
+            color="#fff9e6"
+            emissive="#ffdc85"
+            emissiveIntensity={0.08}
             roughness={0.12}
-            metalness={0.4}
+            metalness={0.2}
             toneMapped={false}
           />
         </mesh>
 
+        {/* Cristallo Swarovski sfaccettato esterno */}
+        <mesh geometry={crystalGeo}>
+          <meshPhysicalMaterial
+            color="#fffaf0"
+            transmission={0.82}
+            ior={2.15}
+            thickness={0.35}
+            roughness={0.06}
+            metalness={0.06}
+            clearcoat={1.0}
+            envMapIntensity={3.0}
+          />
+        </mesh>
+
+        {/* 8 griffe in oro attorno al cristallo */}
+        {prongAngles.map((a, idx) => (
+          <mesh key={`p-${idx}`} position={[Math.cos(a) * 0.082, Math.sin(a) * 0.082, 0]}>
+            <sphereGeometry args={[0.0085, 8, 8]} />
+            <meshStandardMaterial color="#f5d47a" metalness={0.95} roughness={0.14} envMapIntensity={2.5} />
+          </mesh>
+        ))}
+
+        {/* Micro-aureola interna in filigrana + 8 gocce di diamante */}
         <mesh>
-          <torusGeometry args={[0.175, 0.006, 12, 64]} />
+          <torusGeometry args={[0.132, 0.0038, 10, 64]} />
           <meshStandardMaterial color="#eed084" metalness={0.94} roughness={0.16} envMapIntensity={2.4} />
         </mesh>
         <mesh rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.145, 0.0045, 10, 48]} />
+          <torusGeometry args={[0.128, 0.0032, 10, 64]} />
           <meshStandardMaterial color="#e2be6b" metalness={0.94} roughness={0.18} envMapIntensity={2.2} />
         </mesh>
+        {dropletAngles.map((a, idx) => (
+          <mesh
+            key={`dr-${idx}`}
+            position={[Math.cos(a) * 0.152, Math.sin(a) * 0.152, 0]}
+            rotation={[0, 0, a]}
+          >
+            <octahedronGeometry args={[0.013, 0]} />
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+        ))}
 
-        <mesh position={[0, 0.19, 0]} rotation={[0, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.052, 0.3, 4]} />
+        {/* Piano primario XY: Punta Nord + Coda Cometa Sud + Est/Ovest + 4 diagonali */}
+        <mesh geometry={northGeo}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, -0.15, 0]} rotation={[Math.PI, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.044, 0.24, 4]} />
+        <mesh geometry={southGeo} rotation={[0, 0, Math.PI]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0.165, 0, 0]} rotation={[Math.PI / 4, 0, -Math.PI / 2]}>
-          <coneGeometry args={[0.046, 0.26, 4]} />
+        <mesh geometry={cardinalXYGeo} rotation={[0, 0, -Math.PI / 2]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[-0.165, 0, 0]} rotation={[Math.PI / 4, 0, Math.PI / 2]}>
-          <coneGeometry args={[0.046, 0.26, 4]} />
+        <mesh geometry={cardinalXYGeo} rotation={[0, 0, Math.PI / 2]}>
           <meshPhysicalMaterial {...gold24kProps} />
         </mesh>
-        <mesh position={[0, 0, 0.12]} rotation={[Math.PI / 2, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.036, 0.18, 4]} />
-          <meshPhysicalMaterial {...gold24kProps} />
-        </mesh>
-        <mesh position={[0, 0, -0.12]} rotation={[-Math.PI / 2, Math.PI / 4, 0]}>
-          <coneGeometry args={[0.036, 0.18, 4]} />
-          <meshPhysicalMaterial {...gold24kProps} />
-        </mesh>
-
         {diagRotations.map((rot, idx) => (
-          <group key={`d-${idx}`} rotation={rot}>
-            <mesh position={[0, 0.12, 0]} rotation={[0, Math.PI / 4, 0]}>
-              <coneGeometry args={[0.028, 0.18, 4]} />
-              <meshPhysicalMaterial {...gold24kProps} />
-            </mesh>
-          </group>
+          <mesh key={`dxy-${idx}`} geometry={diagXYGeo} rotation={rot}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
         ))}
 
-        {spatialRotations.map((rot, idx) => (
-          <group key={`s-${idx}`} rotation={rot}>
-            <mesh position={[0, 0.11, 0]} rotation={[0, Math.PI / 4, 0]}>
-              <coneGeometry args={[0.024, 0.15, 4]} />
+        {/* Piano ortogonale YZ: Front/Back + 4 diagonali */}
+        <group rotation={[0, Math.PI / 2, 0]}>
+          <mesh geometry={cardinalYZGeo} rotation={[0, 0, -Math.PI / 2]}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+          <mesh geometry={cardinalYZGeo} rotation={[0, 0, Math.PI / 2]}>
+            <meshPhysicalMaterial {...gold24kProps} />
+          </mesh>
+          {diagRotations.map((rot, idx) => (
+            <mesh key={`dyz-${idx}`} geometry={diagYZGeo} rotation={rot}>
               <meshPhysicalMaterial {...gold24kProps} />
             </mesh>
-          </group>
-        ))}
+          ))}
+        </group>
+
+        {/* 4 punte spaziali a 45° tra i due piani */}
+        <group rotation={[0, Math.PI / 4, 0]}>
+          {spatialRotations.map((rot, idx) => (
+            <mesh key={`sp-${idx}`} geometry={spatialGeo} rotation={rot}>
+              <meshPhysicalMaterial {...gold24kProps} />
+            </mesh>
+          ))}
+        </group>
       </group>
 
-      <pointLight position={[0, 2.8, 0]} color="#ffd88a" intensity={2.4} distance={5.5} decay={2} />
+      {/* Corona ottica vivente permanente quando accesa */}
+      <mesh ref={coronaMeshRef} position={[0, STAR_CENTER_Y, 0]}>
+        <planeGeometry args={[1.55, 1.55]} />
+        <shaderMaterial
+          ref={coronaMatRef}
+          vertexShader={STAR_CORONA_VERTEX}
+          fragmentShader={STAR_CORONA_FRAGMENT}
+          uniforms={coronaUniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+
+      <pointLight ref={starLightRef} position={[0, STAR_CENTER_Y, 0]} color="#ffd88a" intensity={0} distance={6.0} decay={2} />
     </group>
   );
 }
 
 // ============================================================================
-// 6. Griglia Triangolare Equilibrata + Palline di Famiglia + Occultamento Retro
+// 5b. Botto Finale Haute-Cinéma (Cross-Flare Anamorfico + Halo + Velo Eliocoidale)
+// ============================================================================
+const CLIMAX_STARBURST_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CLIMAX_STARBURST_FRAGMENT = /* glsl */ `
+  uniform float uProgress;
+  varying vec2 vUv;
+
+  void main() {
+    if (uProgress <= 0.001 || uProgress >= 0.995) discard;
+
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float env = smoothstep(0.0, 0.05, uProgress) * pow(1.0 - uProgress, 1.95);
+
+    // Rotazione lentissima da cristallo (nessun effetto elica)
+    float rot = uProgress * 0.16;
+    float cs = cos(rot);
+    float sn = sin(rot);
+    vec2 p = vec2(vUv.x * cs - vUv.y * sn, vUv.x * sn + vUv.y * cs);
+
+    float anamorphic = exp(-abs(vUv.y) * 34.0) * exp(-abs(vUv.x) * 2.0) * 1.15;
+    float verticalBeam = exp(-abs(vUv.x) * 32.0) * exp(-abs(vUv.y) * 2.3) * 0.95;
+
+    vec2 p45 = vec2(p.x - p.y, p.x + p.y) * 0.7071;
+    float diagGlint = (
+      exp(-abs(p45.x) * 54.0) * exp(-abs(p45.y) * 3.8) +
+      exp(-abs(p45.y) * 54.0) * exp(-abs(p45.x) * 3.8)
+    ) * 0.65;
+
+    float core = exp(-r * 7.2) * 1.35;
+    float halo = exp(-r * 2.6) * 0.42;
+
+    // Doppia onda iris gaussiana (morbida, senza bordi geometrici netti)
+    float r1 = 0.06 + pow(uProgress, 0.52) * 0.86;
+    float r2 = 0.03 + pow(max(0.0, uProgress - 0.06), 0.58) * 0.68;
+    float iris1 = exp(-pow((r - r1) * 18.0, 2.0)) * pow(1.0 - uProgress, 1.7) * 0.75;
+    float iris2 = exp(-pow((r - r2) * 24.0, 2.0)) * pow(1.0 - uProgress, 2.1) * 0.45;
+
+    float edgeFade = smoothstep(1.0, 0.78, r);
+    float flareEnergy = (core + halo + anamorphic + verticalBeam + diagGlint) * env;
+    float totalEnergy = (flareEnergy + iris1 + iris2) * edgeFade;
+
+    vec3 gold = vec3(2.9, 2.25, 1.25);
+    vec3 ivory = vec3(3.6, 3.2, 2.5);
+    vec3 col = mix(gold, ivory, clamp(core + anamorphic * 0.45, 0.0, 1.0)) * totalEnergy;
+
+    gl_FragColor = vec4(col, clamp(totalEnergy * 0.92, 0.0, 1.0));
+  }
+`;
+
+const CLIMAX_HALO_FRAGMENT = /* glsl */ `
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  void main() {
+    if (uOpacity <= 0.005) discard;
+    float r = length(vUv);
+    if (r > 1.0) discard;
+
+    float ring = exp(-pow((r - 0.78) * 7.5, 2.0)) * uOpacity * smoothstep(1.0, 0.9, r);
+    vec3 col = vec3(2.3, 1.7, 0.78) * ring;
+    gl_FragColor = vec4(col, clamp(ring, 0.0, 1.0));
+  }
+`;
+
+function ApexClimaxBurst({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const starburstRef = useRef<THREE.Mesh>(null);
+  const starburstMatRef = useRef<THREE.ShaderMaterial>(null);
+  const descendingHaloRef = useRef<THREE.Mesh>(null);
+  const haloMatRef = useRef<THREE.ShaderMaterial>(null);
+  const flashLightRef = useRef<THREE.PointLight>(null);
+  const warmupFramesRef = useRef(2);
+
+  const { starburstUniforms, haloUniforms } = useMemo(
+    () => ({
+      starburstUniforms: { uProgress: { value: 0 } },
+      haloUniforms: { uOpacity: { value: 0 } },
+    }),
+    []
+  );
+
+  useFrame(({ camera }) => {
+    // Pre-compila gli shader GPU nei primi 2 frame (a opacità 0) per zero lag al primo botto
+    if (warmupFramesRef.current > 0) {
+      warmupFramesRef.current--;
+      if (groupRef.current) groupRef.current.visible = true;
+      if (descendingHaloRef.current) descendingHaloRef.current.visible = true;
+      if (starburstMatRef.current) starburstMatRef.current.uniforms.uProgress.value = 0;
+      if (haloMatRef.current) haloMatRef.current.uniforms.uOpacity.value = 0;
+      if (flashLightRef.current) flashLightRef.current.intensity = 0;
+      return;
+    }
+
+    const c = ignitionStateRef.current.climax;
+    const active = c > 0.001 && c < 0.995;
+
+    if (groupRef.current) {
+      groupRef.current.visible = active;
+    }
+    if (!active) {
+      if (flashLightRef.current) flashLightRef.current.intensity = 0;
+      return;
+    }
+
+    if (starburstRef.current && starburstMatRef.current) {
+      starburstRef.current.quaternion.copy(camera.quaternion);
+      const scale = 0.72 + Math.pow(c, 0.48) * 1.05;
+      starburstRef.current.scale.setScalar(scale);
+      starburstMatRef.current.uniforms.uProgress.value = c;
+    }
+
+    if (descendingHaloRef.current && haloMatRef.current) {
+      const waveT = Math.min(1, c / 0.78);
+      const activeWave = c < 0.78;
+      descendingHaloRef.current.visible = activeWave;
+      if (activeWave) {
+        const y = THREE.MathUtils.lerp(STAR_CENTER_Y, -2.15, Math.pow(waveT, 0.82));
+        const radScale = (getTreeRadiusAtY(y) + 0.34) / 0.78;
+        descendingHaloRef.current.position.y = y;
+        descendingHaloRef.current.scale.set(radScale, radScale, 1);
+        haloMatRef.current.uniforms.uOpacity.value = Math.sin(waveT * Math.PI) * 0.4;
+      }
+    }
+
+    if (flashLightRef.current) {
+      const rise = THREE.MathUtils.smoothstep(c, 0, 0.12);
+      const decay = Math.pow(1 - c, 2.2);
+      flashLightRef.current.intensity = rise * decay * 6.2;
+    }
+  });
+
+  return (
+    <group ref={groupRef} visible={true}>
+      <mesh ref={starburstRef} position={[0, STAR_CENTER_Y, 0]}>
+        <planeGeometry args={[4.6, 4.6]} />
+        <shaderMaterial
+          ref={starburstMatRef}
+          vertexShader={CLIMAX_STARBURST_VERTEX}
+          fragmentShader={CLIMAX_STARBURST_FRAGMENT}
+          uniforms={starburstUniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+
+      {/* Anello aureo discendente lungo la silhouette conica dell'albero */}
+      <mesh ref={descendingHaloRef} position={[0, STAR_CENTER_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[2.0, 2.0]} />
+        <shaderMaterial
+          ref={haloMatRef}
+          vertexShader={CLIMAX_STARBURST_VERTEX}
+          fragmentShader={CLIMAX_HALO_FRAGMENT}
+          uniforms={haloUniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      <pointLight
+        ref={flashLightRef}
+        position={[0, STAR_CENTER_Y, 0]}
+        color="#ffe6ad"
+        intensity={0}
+        distance={12}
+        decay={1.8}
+      />
+    </group>
+  );
+}
+
+const CLIMAX_SPARK_VERTEX = /* glsl */ `
+  uniform float uProgress;
+  uniform float uPixelRatio;
+  attribute float aKind;
+  attribute vec4 aParams;
+  attribute float aPhase;
+  attribute float aColorMix;
+  varying float vAlpha;
+  varying float vColorMix;
+  varying float vTwinkle;
+
+  void main() {
+    vColorMix = aColorMix;
+    float t = uProgress * 3.2;
+    vec3 pos = vec3(0.0);
+
+    if (aKind < 0.5) {
+      // 60%: Velo elicoidale che scende avvolgendo la chioma
+      float drop = aParams.y * pow(uProgress, 0.82) * 4.55;
+      float y = 2.86 - drop;
+      float coneR = (0.10 + clamp(drop / 4.6, 0.0, 1.0) * 1.88) * aParams.z;
+      float dir = aPhase > 3.14159 ? 1.0 : -1.0;
+      float ang = aParams.x + drop * 1.85 * dir;
+      pos = vec3(cos(ang) * coneR, y, sin(ang) * coneR);
+    } else if (aKind < 1.5) {
+      // 25%: Fontana leggera ad alto attrito dalla cima
+      float drag = (1.0 - exp(-t * 2.7)) / 2.7;
+      float theta = aParams.x;
+      float phi = aPhase * 0.48;
+      vec3 vel = vec3(sin(phi) * cos(theta), cos(phi) * 0.9 + 0.35, sin(phi) * sin(theta)) * aParams.y;
+      pos = vec3(0.0, 2.86, 0.0) + vel * drag;
+      pos.y -= (0.44 * t * t) / (1.0 + t * 0.85);
+    } else {
+      // 15%: Faville celesti ascendenti sopra la Stella
+      float y = 2.75 + aParams.y * t * 0.55;
+      float r = 0.08 + aParams.z * 0.45 * sin(uProgress * 3.14159);
+      float ang = aParams.x + t * 0.8;
+      pos = vec3(cos(ang) * r, y, sin(ang) * r);
+    }
+
+    float fadeIn = smoothstep(0.0, 0.06, uProgress);
+    float fadeOut = 1.0 - smoothstep(0.58, 0.99, uProgress);
+    vAlpha = fadeIn * fadeOut;
+    vTwinkle = 0.65 + 0.35 * sin(uProgress * 22.0 + aPhase * 3.0);
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_PointSize = aParams.w * uPixelRatio * (120.0 / -mvPos.z) * (0.72 + 0.28 * vTwinkle) * (1.0 - uProgress * 0.38);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const CLIMAX_SPARK_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+  varying float vColorMix;
+  varying float vTwinkle;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
+    if (d > 0.5) discard;
+
+    float glow = pow(1.0 - d * 2.0, 2.3);
+    float core = smoothstep(0.18, 0.0, d);
+    float cross = (
+      exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 5.5) +
+      exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 5.5)
+    ) * 0.85;
+
+    vec3 warmGold = vec3(2.5, 1.78, 0.68);
+    vec3 champagne = vec3(3.2, 2.75, 2.05);
+    vec3 roseGold = vec3(2.8, 1.95, 1.55);
+    vec3 baseCol = vColorMix < 0.72
+      ? mix(warmGold, champagne, vColorMix / 0.72)
+      : mix(champagne, roseGold, (vColorMix - 0.72) / 0.28);
+
+    vec3 col = baseCol * (glow * 0.85 + core * 1.15 + cross) * vTwinkle;
+    gl_FragColor = vec4(col, clamp((glow + core + cross * 0.6) * vAlpha, 0.0, 1.0));
+  }
+`;
+
+function ClimaxStardustShower({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const pointsRef = useRef<THREE.Points>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+  const warmupFramesRef = useRef(2);
+
+  const { geometry, uniforms } = useMemo(() => {
+    const count = 240;
+    const positions = new Float32Array(count * 3);
+    const kinds = new Float32Array(count);
+    const params = new Float32Array(count * 4);
+    const phases = new Float32Array(count);
+    const colorMix = new Float32Array(count);
+
+    let seed = 424242;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    for (let i = 0; i < count; i++) {
+      const frac = i / count;
+      const kind = frac < 0.6 ? 0 : frac < 0.85 ? 1 : 2;
+      kinds[i] = kind;
+
+      const theta = rand() * Math.PI * 2;
+      const speed =
+        kind === 0 ? 0.55 + rand() * 0.58 : kind === 1 ? 1.5 + rand() * 2.2 : 0.45 + rand() * 0.65;
+      const spinOrRad = kind === 0 ? 0.88 + rand() * 0.34 : 0.5 + rand() * 0.8;
+      const size = kind === 0 ? 0.8 + rand() * 1.35 : 0.75 + rand() * 1.25;
+
+      params[i * 4] = theta;
+      params[i * 4 + 1] = speed;
+      params[i * 4 + 2] = spinOrRad;
+      params[i * 4 + 3] = size;
+
+      phases[i] = rand() * Math.PI * 2;
+      colorMix[i] = rand();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("aKind", new THREE.BufferAttribute(kinds, 1));
+    geo.setAttribute("aParams", new THREE.BufferAttribute(params, 4));
+    geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute("aColorMix", new THREE.BufferAttribute(colorMix, 1));
+
+    const uni = {
+      uProgress: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    };
+
+    return { geometry: geo, uniforms: uni };
+  }, []);
+
+  useFrame(() => {
+    if (warmupFramesRef.current > 0) {
+      warmupFramesRef.current--;
+      if (pointsRef.current) pointsRef.current.visible = true;
+      if (matRef.current) matRef.current.uniforms.uProgress.value = 0;
+      return;
+    }
+    const c = ignitionStateRef.current.climax;
+    const active = c > 0.001 && c < 0.995;
+    if (pointsRef.current) {
+      pointsRef.current.visible = active;
+    }
+    if (active && matRef.current) {
+      matRef.current.uniforms.uProgress.value = c;
+    }
+  });
+
+  return (
+    <points ref={pointsRef} position={[0, 0, 0]} geometry={geometry} visible={true}>
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={CLIMAX_SPARK_VERTEX}
+        fragmentShader={CLIMAX_SPARK_FRAGMENT}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+      />
+    </points>
+  );
+}
+
+// ============================================================================
+// 6. Griglia Triangolare + Palline Colorate (Rubino, Smeraldo, Oro)
 // ============================================================================
 function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacement[] {
   const n = cards.length;
   if (n === 0) return [];
 
-  const tierPattern = [0.16, 0.6, 0.34, 0.78, 0.24, 0.68];
+  const tierPattern = [0.22, 0.56, 0.32, 0.76, 0.24, 0.64, 0.38, 0.8, 0.48];
 
   return cards.map((card, i) => {
     const t = n === 1 ? 0.45 : tierPattern[i % tierPattern.length];
-    const ballY = -1.36 + t * 2.24; // da -1.36 a +0.88
+    const ballY = -1.36 + t * 2.24;
     const hookY = ballY + 0.37;
     const radius = getTreeRadiusAtY(hookY) + 0.2;
     const angle = (i / n) * Math.PI * 2 + 0.32;
@@ -1036,10 +2639,19 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
     const z = Math.sin(angle) * radius;
     const scaleFactor = THREE.MathUtils.lerp(1.06, 0.88, t);
 
+    const worldBallCenter = new THREE.Vector3(
+      x * TREE_SCALE,
+      TREE_OFFSET_Y + (hookY - 0.37 * scaleFactor) * TREE_SCALE,
+      z * TREE_SCALE
+    );
+    const radialDir = new THREE.Vector3(x, 0, z).normalize();
+
     return {
       card,
       hookPosition: [x, hookY, z],
-      ballCenter: new THREE.Vector3(x, ballY, z),
+      ballCenterLocal: new THREE.Vector3(x, ballY, z),
+      worldBallCenter,
+      radialDir,
       scaleFactor,
       azimuth: Math.atan2(x, z),
     };
@@ -1048,18 +2660,120 @@ function computeOrnamentPlacements(cards: BigliettoFamiglia[]): OrnamentPlacemen
 
 const SEAL_JEWEL_COLORS: Record<
   ColoreSigillo,
-  { base: string; emissive: string; dot: string }
+  {
+    base: string;
+    emissive: string;
+    litBase: string;
+    litEmissive: string;
+    lightColor: string;
+    badgeBorder: string;
+    badgeShadow: string;
+    starColor: string;
+    dot: string;
+  }
 > = {
-  bordeaux: { base: "#d41c34", emissive: "#4a0710", dot: "bg-[#d41c34]" },
-  oro: { base: "#f2c35a", emissive: "#593d0b", dot: "bg-[#f2c35a]" },
-  bosco: { base: "#179e68", emissive: "#073b25", dot: "bg-[#179e68]" },
+  bordeaux: {
+    base: "#d41c34",
+    emissive: "#4a0710",
+    litBase: "#ff2e4c",
+    litEmissive: "#ff1c3d",
+    lightColor: "#ff3b5c",
+    badgeBorder: "border-[#ff6b84]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,59,92,0.5)]",
+    starColor: "text-[#ff7a90]",
+    dot: "bg-[#d41c34]",
+  },
+  blu: {
+    base: "#1e5ec9",
+    emissive: "#09214f",
+    litBase: "#3b8eff",
+    litEmissive: "#2476f5",
+    lightColor: "#4da0ff",
+    badgeBorder: "border-[#78b3ff]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(59,142,255,0.5)]",
+    starColor: "text-[#85bcff]",
+    dot: "bg-[#256ee0]",
+  },
+  oro: {
+    base: "#f2c35a",
+    emissive: "#593d0b",
+    litBase: "#ffe184",
+    litEmissive: "#ffbf3f",
+    lightColor: "#ffd166",
+    badgeBorder: "border-[#f0d797]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(240,215,151,0.48)]",
+    starColor: "text-[#f0d797]",
+    dot: "bg-[#f2c35a]",
+  },
+  platino: {
+    base: "#d8dee8",
+    emissive: "#3b4352",
+    litBase: "#f5f8ff",
+    litEmissive: "#c8d6eb",
+    lightColor: "#e8f0ff",
+    badgeBorder: "border-[#dbe5f5]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(219,229,245,0.55)]",
+    starColor: "text-[#eef4ff]",
+    dot: "bg-[#d8dee8]",
+  },
+  prugna: {
+    base: "#942fa3",
+    emissive: "#380c40",
+    litBase: "#d85ce8",
+    litEmissive: "#b838cc",
+    lightColor: "#e072f0",
+    badgeBorder: "border-[#e28ceb]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(212,92,224,0.5)]",
+    starColor: "text-[#ea9ef2]",
+    dot: "bg-[#a33ab3]",
+  },
+  bosco: {
+    base: "#179e68",
+    emissive: "#073b25",
+    litBase: "#22eb98",
+    litEmissive: "#10d986",
+    lightColor: "#28f5a2",
+    badgeBorder: "border-[#5ef5b8]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(40,245,162,0.48)]",
+    starColor: "text-[#6ff7c0]",
+    dot: "bg-[#179e68]",
+  },
+  rame: {
+    base: "#d46b28",
+    emissive: "#4f2107",
+    litBase: "#ff9345",
+    litEmissive: "#eb7221",
+    lightColor: "#ffa057",
+    badgeBorder: "border-[#ffb173]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,147,69,0.5)]",
+    starColor: "text-[#ffba82]",
+    dot: "bg-[#de7431]",
+  },
+  ottanio: {
+    base: "#148c9c",
+    emissive: "#06363d",
+    litBase: "#28dced",
+    litEmissive: "#14bdd1",
+    lightColor: "#3be3f5",
+    badgeBorder: "border-[#6ee8f5]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(38,217,235,0.5)]",
+    starColor: "text-[#7cedfa]",
+    dot: "bg-[#189aab]",
+  },
+  rosa: {
+    base: "#d6588c",
+    emissive: "#4d142c",
+    litBase: "#ff80b5",
+    litEmissive: "#eb5796",
+    lightColor: "#ff8fc0",
+    badgeBorder: "border-[#ffa6cb]/85",
+    badgeShadow: "shadow-[0_0_20px_rgba(255,126,179,0.5)]",
+    starColor: "text-[#ffb0d2]",
+    dot: "bg-[#e06397]",
+  },
 };
 
-function SupportingBranch({
-  hookPosition,
-}: {
-  hookPosition: [number, number, number];
-}) {
+function SupportingBranch({ hookPosition }: { hookPosition: [number, number, number] }) {
   const [hx, hy, hz] = hookPosition;
 
   const { branchTransform, needleMatrices } = useMemo(() => {
@@ -1134,23 +2848,36 @@ function OrnamentNode({
   placement,
   index,
   isOpened,
+  isHovered,
   hideHtml,
+  ignitionStateRef,
   textures,
   onSelect,
+  onHoverChange,
 }: {
   placement: OrnamentPlacement;
   index: number;
   isOpened: boolean;
+  isHovered: boolean;
   hideHtml: boolean;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   textures: { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture };
   onSelect: (card: BigliettoFamiglia) => void;
+  onHoverChange: (id: string | null) => void;
 }) {
   const pendulumRef = useRef<THREE.Group>(null);
-  const labelWrapRef = useRef<HTMLDivElement>(null);
-  const [hovered, setHovered] = useState(false);
+  const ballMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const neckMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const baubleLightRef = useRef<THREE.PointLight>(null);
 
   const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
-  const [hx, , hz] = placement.hookPosition;
+  const [, hy] = placement.hookPosition;
+  const normTreeY = THREE.MathUtils.clamp((hy - 0.37 + 1.85) / 4.7, 0.05, 0.95);
+  const cBase = useMemo(() => new THREE.Color(colors.base), [colors.base]);
+  const cLitBase = useMemo(() => new THREE.Color(colors.litBase), [colors.litBase]);
+  const cEmissive = useMemo(() => new THREE.Color(colors.emissive), [colors.emissive]);
+  const cLitEmissive = useMemo(() => new THREE.Color(colors.litEmissive), [colors.litEmissive]);
+  const cHoverEmissive = useMemo(() => new THREE.Color("#c99a3b"), []);
 
   const sHookGeo = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
@@ -1166,44 +2893,55 @@ function OrnamentNode({
   }, []);
 
   useEffect(() => {
-    document.body.style.cursor = hovered ? "pointer" : "auto";
-    return () => {
-      document.body.style.cursor = "auto";
-    };
-  }, [hovered]);
+    if (isHovered && !hideHtml) {
+      document.body.style.cursor = "pointer";
+      return () => {
+        document.body.style.cursor = "auto";
+      };
+    }
+  }, [isHovered, hideHtml]);
 
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (pendulumRef.current) {
       const t = state.clock.elapsedTime;
       pendulumRef.current.rotation.z = Math.sin(t * 1.15 + index * 1.7) * 0.038;
       pendulumRef.current.rotation.x = Math.cos(t * 0.9 + index * 1.3) * 0.018;
       const baseS = placement.scaleFactor;
-      const targetScale = hovered ? baseS * 1.1 : baseS;
-      pendulumRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.12);
+      const targetScale = isHovered && !hideHtml ? baseS * 1.1 : baseS;
+      const nextS = THREE.MathUtils.lerp(pendulumRef.current.scale.x, targetScale, damp(12, dt));
+      pendulumRef.current.scale.setScalar(nextS);
     }
 
-    // Occultamento fluido delle etichette sul retro dell'albero (zero re-render React)
-    if (labelWrapRef.current) {
-      if (hideHtml) {
-        labelWrapRef.current.style.opacity = "0";
-        labelWrapRef.current.style.pointerEvents = "none";
+    const eff = getEffectiveSpiral(ignitionStateRef.current);
+    const waveReach = isOpened
+      ? THREE.MathUtils.smoothstep(eff, normTreeY - 0.1, normTreeY + 0.06)
+      : 0;
+
+    const updateBaubleMat = (mat: THREE.MeshPhysicalMaterial | null) => {
+      if (!mat) return;
+      mat.color.lerpColors(cBase, cLitBase, waveReach);
+      if (waveReach > 0.01) {
+        mat.emissive.lerpColors(cEmissive, cLitEmissive, waveReach);
+        mat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.38, waveReach);
+        mat.toneMapped = waveReach < 0.5;
       } else {
-        const cam = state.camera;
-        const facing =
-          (hx * cam.position.x + hz * cam.position.z) /
-          (Math.hypot(hx, hz) * Math.hypot(cam.position.x, cam.position.z) || 1);
-        const visibility = THREE.MathUtils.smoothstep(facing, -0.18, 0.12);
-        labelWrapRef.current.style.opacity = String(visibility);
-        labelWrapRef.current.style.pointerEvents = visibility > 0.35 ? "auto" : "none";
-        labelWrapRef.current.style.transform = `scale(${0.88 + 0.12 * visibility})`;
+        mat.emissive.copy(isHovered && !hideHtml ? cHoverEmissive : cEmissive);
+        mat.emissiveIntensity = isHovered && !hideHtml ? 0.65 : 0.18;
+        mat.toneMapped = true;
       }
+    };
+    updateBaubleMat(ballMatRef.current);
+    updateBaubleMat(neckMatRef.current);
+
+    if (baubleLightRef.current) {
+      baubleLightRef.current.intensity = 1.25 * waveReach;
     }
   });
 
   const ballMaterialProps = {
-    color: isOpened ? "#ffd980" : colors.base,
-    emissive: isOpened ? "#ffc857" : hovered ? "#c99a3b" : colors.emissive,
-    emissiveIntensity: isOpened ? 1.25 : hovered ? 0.65 : 0.18,
+    color: colors.base,
+    emissive: colors.emissive,
+    emissiveIntensity: 0.18,
     metalness: 0.74,
     roughness: 0.08,
     clearcoat: 1,
@@ -1213,7 +2951,6 @@ function OrnamentNode({
     bumpMap: textures.bumpMap,
     bumpScale: 0.006,
     roughnessMap: textures.roughnessMap,
-    toneMapped: !isOpened,
   };
 
   const brassProps = {
@@ -1263,23 +3000,25 @@ function OrnamentNode({
 
         <mesh position={[0, -0.195, 0]}>
           <cylinderGeometry args={[0.044, 0.058, 0.035, 24]} />
-          <meshPhysicalMaterial {...ballMaterialProps} />
+          <meshPhysicalMaterial ref={neckMatRef} {...ballMaterialProps} />
         </mesh>
 
         <mesh
           position={[0, -0.37, 0]}
           onClick={(e) => {
+            if (hideHtml) return;
             e.stopPropagation();
             onSelect(placement.card);
           }}
           onPointerOver={(e) => {
+            if (hideHtml) return;
             e.stopPropagation();
-            setHovered(true);
+            onHoverChange(placement.card.id);
           }}
-          onPointerOut={() => setHovered(false)}
+          onPointerOut={() => onHoverChange(null)}
         >
           <sphereGeometry args={[0.205, 64, 48]} />
-          <meshPhysicalMaterial {...ballMaterialProps} />
+          <meshPhysicalMaterial ref={ballMatRef} {...ballMaterialProps} />
         </mesh>
 
         <mesh position={[0, -0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
@@ -1288,109 +3027,724 @@ function OrnamentNode({
         </mesh>
 
         {isOpened && (
-          <pointLight position={[0, -0.37, 0]} color="#ffd278" intensity={0.9} distance={1.6} decay={2} />
+          <pointLight
+            ref={baubleLightRef}
+            position={[0, -0.37, 0]}
+            color={colors.lightColor}
+            intensity={0}
+            distance={1.85}
+            decay={2}
+          />
         )}
-
-        <Html position={[0, -0.65, 0]} center distanceFactor={7.2} zIndexRange={[10, 0]}>
-          <div ref={labelWrapRef} style={{ transition: "opacity 120ms linear" }}>
-            <button
-              type="button"
-              onClick={() => onSelect(placement.card)}
-              onMouseEnter={() => setHovered(true)}
-              onMouseLeave={() => setHovered(false)}
-              tabIndex={hideHtml ? -1 : 0}
-              aria-hidden={hideHtml}
-              className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.65)] cursor-pointer ${
-                isOpened
-                  ? "bg-[#1a2e25]/90 border-[#f0d797]/85 text-[#fff6df] shadow-[0_0_20px_rgba(240,215,151,0.45)]"
-                  : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] hover:border-[#f5dc9b] hover:scale-105"
-              }`}
-            >
-              {isOpened ? (
-                <span className="text-[11px] text-[#f0d797]">✦</span>
-              ) : (
-                <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
-              )}
-              <span className="font-serif-luxury text-[14.5px] font-medium tracking-wide">
-                {placement.card.nome}
-              </span>
-            </button>
-          </div>
-        </Html>
       </group>
     </group>
   );
 }
 
-// ============================================================================
-// Controllo Camera con OrbitControls + Dolly Focus Morbido
-// ============================================================================
-function CameraRig({
-  isModalOpen,
-  targetAzimuth,
-  focusedCardId,
+function OrnamentLabelProjector({
+  placements,
+  hideHtml,
+  labelRefs,
 }: {
-  isModalOpen: boolean;
-  targetAzimuth: number | null;
-  focusedCardId: string | null;
+  placements: OrnamentPlacement[];
+  hideHtml: boolean;
+  labelRefs: MutableRefObject<Record<string, HTMLDivElement | null>>;
 }) {
-  const controlsRef = useRef<OrbitControlsImpl>(null);
-  const { camera } = useThree();
-  const desiredAzimuthRef = useRef<number | null>(null);
+  const projVec = useMemo(() => new THREE.Vector3(), []);
 
-  useEffect(() => {
-    desiredAzimuthRef.current = targetAzimuth;
-  }, [targetAzimuth]);
+  useFrame((state) => {
+    const cam = state.camera;
+    const { width, height } = state.size;
+    const camDistXZ = Math.hypot(cam.position.x, cam.position.z) || 1;
 
-  useFrame(() => {
-    if (!controlsRef.current) return;
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      const el = labelRefs.current[p.card.id];
+      if (!el) continue;
 
-    const currentRadius = Math.hypot(camera.position.x, camera.position.z);
-    const targetRadius = focusedCardId ? 8.85 : 9.7;
-    const nextRadius = THREE.MathUtils.lerp(currentRadius, targetRadius, 0.06);
+      if (hideHtml) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
 
-    if (desiredAzimuthRef.current !== null) {
-      const currentAzimuth = controlsRef.current.getAzimuthalAngle();
-      let diff = desiredAzimuthRef.current - currentAzimuth;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
+      const [hx, hy, hz] = p.hookPosition;
+      const wx = hx * TREE_SCALE;
+      const wy = TREE_OFFSET_Y + (hy - 0.64 * p.scaleFactor) * TREE_SCALE;
+      const wz = hz * TREE_SCALE;
 
-      if (Math.abs(diff) < 0.02) {
-        desiredAzimuthRef.current = null;
-      } else {
-        const nextAngle = currentAzimuth + diff * 0.08;
-        camera.position.x = Math.sin(nextAngle) * nextRadius;
-        camera.position.z = Math.cos(nextAngle) * nextRadius;
-        controlsRef.current.update();
-        return;
+      projVec.set(wx, wy, wz);
+      const dist = projVec.distanceTo(cam.position);
+      projVec.project(cam);
+
+      if (projVec.z > 1) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
+
+      const facing = (hx * cam.position.x + hz * cam.position.z) / ((Math.hypot(hx, hz) || 1) * camDistXZ);
+      const visibility = THREE.MathUtils.smoothstep(facing, -0.35, 0.02);
+
+      const px = (projVec.x * 0.5 + 0.5) * width;
+      const py = (-projVec.y * 0.5 + 0.5) * height;
+      const depthScale = THREE.MathUtils.clamp(9.2 / Math.max(dist, 3.5), 0.78, 1.12);
+      const scale = depthScale * (0.88 + 0.12 * visibility);
+
+      el.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(${scale})`;
+      el.style.opacity = String(visibility);
+      el.style.pointerEvents = visibility > 0.35 ? "auto" : "none";
+      el.style.zIndex = String(Math.max(1, Math.round(30 - dist)));
+    }
+  });
+
+  return null;
+}
+
+// ============================================================================
+// Feature #4: Scia Cinema Nastro di Seta d'Oro + Pulviscolo (MagicStardustTrail)
+// ============================================================================
+const RIBBON_VERTEX = /* glsl */ `
+  attribute float aLife;
+  varying vec2 vUv;
+  varying float vLife;
+
+  void main() {
+    vUv = uv;
+    vLife = aLife;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RIBBON_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vLife;
+
+  void main() {
+    if (vLife <= 0.005) discard;
+    // Sezione trasversale setosa: filo centrale luminoso + alone champagne soffuso
+    float crossDist = abs(vUv.y - 0.5) * 2.0;
+    float core = exp(-crossDist * crossDist * 14.0);
+    float silkHalo = pow(max(0.0, 1.0 - crossDist), 2.6) * 0.42;
+
+    // Rastremazione elegante testa e coda lungo il nastro
+    float headFade = smoothstep(0.0, 0.1, vUv.x);
+    float tailFade = pow(max(0.0, 1.0 - vUv.x), 1.65);
+
+    // Leggero respiro luminoso lungo la seta (come filo d'oro a lume di candela)
+    float shimmer = 0.84 + 0.16 * sin(vUv.x * 16.0 - uTime * 6.5);
+
+    vec3 ivoryCore = vec3(1.48, 1.32, 0.96);
+    vec3 champagneGold = vec3(1.18, 0.9, 0.44);
+    vec3 deepAmber = vec3(0.78, 0.48, 0.16);
+    vec3 col = mix(deepAmber, champagneGold, smoothstep(0.0, 0.55, vLife));
+    col = mix(col, ivoryCore, core * 0.72);
+
+    float alpha = (core * 0.78 + silkHalo) * headFade * tailFade * pow(vLife, 1.25) * shimmer * 0.78;
+    if (alpha <= 0.004) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const TRAIL_VERTEX = /* glsl */ `
+  uniform float uPixelRatio;
+  attribute float aSize;
+  attribute float aAlpha;
+  varying float vAlpha;
+
+  void main() {
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (108.0 / max(0.5, -mvPos.z));
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const TRAIL_FRAGMENT = /* glsl */ `
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.008) discard;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float d = length(p);
+    if (d > 0.5) discard;
+    float core = exp(-d * 10.0);
+    float ray = (exp(-abs(p.y) * 24.0) * exp(-abs(p.x) * 5.0) + exp(-abs(p.x) * 24.0) * exp(-abs(p.y) * 5.0)) * 0.35;
+    vec3 gold = vec3(1.22, 0.96, 0.52);
+    gl_FragColor = vec4(gold, (core * 0.75 + ray) * vAlpha);
+  }
+`;
+
+function MagicStardustTrail({ active }: { active: boolean }) {
+  const ribbonSegments = 38;
+  const ribbonMaxAge = 0.58;
+  const moteCount = 64;
+  const { camera, gl } = useThree();
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  // Geometria dinamica del nastro calligrafico 3D (single draw call)
+  const {
+    ribbonGeo,
+    ribbonPositions,
+    ribbonLives,
+    ribbonUniforms,
+    spinePoints,
+    spineAges,
+    spineWidths,
+  } = useMemo(() => {
+    const vertCount = ribbonSegments * 2;
+    const pos = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const lvs = new Float32Array(vertCount);
+    const indices: number[] = [];
+
+    for (let i = 0; i < ribbonSegments; i++) {
+      const u = i / (ribbonSegments - 1);
+      uvs[i * 4] = u;
+      uvs[i * 4 + 1] = 0;
+      uvs[i * 4 + 2] = u;
+      uvs[i * 4 + 3] = 1;
+      if (i < ribbonSegments - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
       }
     }
 
-    if (Math.abs(currentRadius - targetRadius) > 0.01 && currentRadius > 0.01) {
-      const scale = nextRadius / currentRadius;
-      camera.position.x *= scale;
-      camera.position.z *= scale;
-      controlsRef.current.update();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    g.setAttribute("aLife", new THREE.BufferAttribute(lvs, 1));
+    g.setIndex(indices);
+
+    const pts = Array.from({ length: ribbonSegments }, () => new THREE.Vector3());
+    const ages = new Float32Array(ribbonSegments).fill(ribbonMaxAge + 1);
+    const widths = new Float32Array(ribbonSegments).fill(0.03);
+
+    return {
+      ribbonGeo: g,
+      ribbonPositions: pos,
+      ribbonLives: lvs,
+      ribbonUniforms: { uTime: { value: 0 } },
+      spinePoints: pts,
+      spineAges: ages,
+      spineWidths: widths,
+    };
+  }, []);
+
+  // Pulviscolo finissimo in foglia d'oro che si stacca dal nastro
+  const { geo, positions, alphas, sizes, velocities, lives, uniforms } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(moteCount * 3);
+    const alp = new Float32Array(moteCount);
+    const sz = new Float32Array(moteCount);
+    const vel = new Float32Array(moteCount * 3);
+    const lv = new Float32Array(moteCount);
+
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aAlpha", new THREE.BufferAttribute(alp, 1));
+    g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+
+    return {
+      geo: g,
+      positions: pos,
+      alphas: alp,
+      sizes: sz,
+      velocities: vel,
+      lives: lv,
+      uniforms: {
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      },
+    };
+  }, []);
+
+  const cursorIdx = useRef(0);
+  const lastMoveTime = useRef(0);
+  const lastMoteSpawn = useRef(0);
+  const pointerActive = useRef(false);
+  const hasPointerPos = useRef(false);
+  const targetPoint = useRef(new THREE.Vector3(0, 0, 2));
+  const smoothHead = useRef(new THREE.Vector3(0, 0, 2));
+
+  const raycaster = useMemo(() => new THREE.Raycaster(), []);
+  const ndc = useMemo(() => new THREE.Vector2(), []);
+  const plane = useMemo(() => new THREE.Plane(), []);
+  const planeNormal = useMemo(() => new THREE.Vector3(), []);
+  const planePoint = useMemo(() => new THREE.Vector3(), []);
+  const hitPoint = useMemo(() => new THREE.Vector3(), []);
+  const tmpTangent = useMemo(() => new THREE.Vector3(), []);
+  const tmpView = useMemo(() => new THREE.Vector3(), []);
+  const tmpSide = useMemo(() => new THREE.Vector3(), []);
+
+  useEffect(() => {
+    const domEl = gl.domElement;
+
+    const projectPointer = (e: PointerEvent): boolean => {
+      const rect = domEl.getBoundingClientRect();
+      ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      camera.getWorldDirection(planeNormal);
+      const trailDist = Math.max(2.5, camera.position.length() - 1.8);
+      planePoint.copy(camera.position).addScaledVector(planeNormal, trailDist);
+      plane.setFromNormalAndCoplanarPoint(planeNormal.negate(), planePoint);
+
+      raycaster.setFromCamera(ndc, camera);
+      return Boolean(raycaster.ray.intersectPlane(plane, hitPoint));
+    };
+
+    const resetRibbonAt = (pt: THREE.Vector3) => {
+      smoothHead.current.copy(pt);
+      targetPoint.current.copy(pt);
+      for (let i = 0; i < ribbonSegments; i++) {
+        spinePoints[i].copy(pt);
+        spineAges[i] = ribbonMaxAge + 1;
+        spineWidths[i] = 0.028;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!active || !projectPointer(e)) return;
+      const now = performance.now();
+      const stale = !hasPointerPos.current || now - lastMoveTime.current > 240;
+
+      if (stale) {
+        resetRibbonAt(hitPoint);
+      } else {
+        targetPoint.current.copy(hitPoint);
+      }
+
+      hasPointerPos.current = true;
+      pointerActive.current = true;
+      lastMoveTime.current = now;
+    };
+
+    const onPointerLeave = () => {
+      pointerActive.current = false;
+    };
+
+    domEl.addEventListener("pointermove", onPointerMove, { passive: true });
+    domEl.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    return () => {
+      domEl.removeEventListener("pointermove", onPointerMove);
+      domEl.removeEventListener("pointerleave", onPointerLeave);
+    };
+  }, [
+    active,
+    camera,
+    gl,
+    hitPoint,
+    ndc,
+    plane,
+    planeNormal,
+    planePoint,
+    raycaster,
+    spineAges,
+    spinePoints,
+    spineWidths,
+  ]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
+    const now = performance.now();
+    ribbonUniforms.uTime.value = t;
+
+    const recentlyMoved = active && pointerActive.current && now - lastMoveTime.current < 160;
+
+    // Invecchia tutti i nodi del nastro e aggiungi un leggero respiro ascendente
+    for (let i = 0; i < ribbonSegments; i++) {
+      spineAges[i] += dt;
+      if (spineAges[i] < ribbonMaxAge) {
+        spinePoints[i].y += dt * 0.045;
+      }
+    }
+
+    if (recentlyMoved) {
+      const prevX = smoothHead.current.x;
+      const prevY = smoothHead.current.y;
+      const prevZ = smoothHead.current.z;
+      smoothHead.current.lerp(targetPoint.current, damp(26, delta));
+      const moveDist = Math.hypot(
+        smoothHead.current.x - prevX,
+        smoothHead.current.y - prevY,
+        smoothHead.current.z - prevZ
+      );
+
+      if (moveDist > 0.008) {
+        // Fai scorrere la spina del nastro come seta fluida
+        for (let i = ribbonSegments - 1; i > 0; i--) {
+          spinePoints[i].copy(spinePoints[i - 1]);
+          spineAges[i] = spineAges[i - 1];
+          spineWidths[i] = spineWidths[i - 1];
+        }
+        spinePoints[0].copy(smoothHead.current);
+        spineAges[0] = 0;
+        // Larghezza calligrafica sottilissima sensibile alla velocità
+        spineWidths[0] = THREE.MathUtils.clamp(0.022 + moveDist * 0.14, 0.022, 0.056);
+
+        // Stacca un solo micro-pulviscolo dorato ogni ~32ms (elegante, mai rumoroso)
+        if (now - lastMoteSpawn.current > 32) {
+          lastMoteSpawn.current = now;
+          const i = cursorIdx.current % moteCount;
+          cursorIdx.current++;
+          positions[i * 3] = smoothHead.current.x + (Math.random() - 0.5) * 0.06;
+          positions[i * 3 + 1] = smoothHead.current.y + (Math.random() - 0.5) * 0.06;
+          positions[i * 3 + 2] = smoothHead.current.z + (Math.random() - 0.5) * 0.04;
+
+          velocities[i * 3] = (Math.random() - 0.5) * 0.14;
+          velocities[i * 3 + 1] = 0.05 + Math.random() * 0.09;
+          velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.12;
+
+          lives[i] = 1.0;
+          alphas[i] = 0.56;
+          sizes[i] = 0.55 + Math.random() * 0.55;
+        }
+      }
+    }
+
+    // Ricostruisci i vertici del nastro orientati verso la camera (billboarded silk strip)
+    for (let i = 0; i < ribbonSegments; i++) {
+      const pt = spinePoints[i];
+      const life = active ? THREE.MathUtils.clamp(1 - spineAges[i] / ribbonMaxAge, 0, 1) : 0;
+
+      if (i === 0) {
+        tmpTangent.subVectors(spinePoints[0], spinePoints[1]);
+      } else if (i === ribbonSegments - 1) {
+        tmpTangent.subVectors(spinePoints[i - 1], spinePoints[i]);
+      } else {
+        tmpTangent.subVectors(spinePoints[i - 1], spinePoints[i + 1]);
+      }
+      if (tmpTangent.lengthSq() < 1e-6) {
+        tmpTangent.set(1, 0, 0);
+      } else {
+        tmpTangent.normalize();
+      }
+
+      tmpView.subVectors(camera.position, pt).normalize();
+      tmpSide.crossVectors(tmpTangent, tmpView);
+      if (tmpSide.lengthSq() < 1e-6) {
+        tmpSide.set(0, 1, 0);
+      } else {
+        tmpSide.normalize();
+      }
+
+      const u = i / (ribbonSegments - 1);
+      const taper = Math.sin(u * Math.PI);
+      const halfW = spineWidths[i] * (0.28 + 0.72 * taper) * Math.pow(life, 0.75);
+
+      const vi = i * 6;
+      ribbonPositions[vi] = pt.x + tmpSide.x * halfW;
+      ribbonPositions[vi + 1] = pt.y + tmpSide.y * halfW;
+      ribbonPositions[vi + 2] = pt.z + tmpSide.z * halfW;
+      ribbonPositions[vi + 3] = pt.x - tmpSide.x * halfW;
+      ribbonPositions[vi + 4] = pt.y - tmpSide.y * halfW;
+      ribbonPositions[vi + 5] = pt.z - tmpSide.z * halfW;
+
+      ribbonLives[i * 2] = life;
+      ribbonLives[i * 2 + 1] = life;
+    }
+
+    ribbonGeo.attributes.position.needsUpdate = true;
+    ribbonGeo.attributes.aLife.needsUpdate = true;
+
+    // Aggiorna pulviscolo in foglia d'oro
+    const drag = Math.exp(-dt * 2.1);
+    for (let i = 0; i < moteCount; i++) {
+      if (lives[i] <= 0) {
+        alphas[i] = 0;
+        continue;
+      }
+      lives[i] = Math.max(0, lives[i] - dt * 0.72);
+      velocities[i * 3] *= drag;
+      velocities[i * 3 + 1] = velocities[i * 3 + 1] * drag - dt * 0.04;
+      velocities[i * 3 + 2] *= drag;
+      positions[i * 3] += velocities[i * 3] * dt + Math.sin(t * 2.4 + i) * 0.0012;
+      positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
+      positions[i * 3 + 2] += velocities[i * 3 + 2] * dt;
+      alphas[i] = Math.pow(lives[i], 1.45) * 0.56;
+    }
+
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+
+    if (lightRef.current) {
+      lightRef.current.position.lerp(smoothHead.current, damp(16, delta));
+      lightRef.current.intensity = THREE.MathUtils.lerp(
+        lightRef.current.intensity,
+        recentlyMoved ? 0.72 : 0,
+        damp(9, delta)
+      );
     }
   });
+
+  return (
+    <group>
+      <pointLight ref={lightRef} color="#ffe4a3" distance={2.4} decay={2} intensity={0} />
+      <mesh geometry={ribbonGeo} frustumCulled={false}>
+        <shaderMaterial
+          vertexShader={RIBBON_VERTEX}
+          fragmentShader={RIBBON_FRAGMENT}
+          uniforms={ribbonUniforms}
+          transparent
+          depthWrite={false}
+          side={THREE.DoubleSide}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+      <points geometry={geo} frustumCulled={false}>
+        <shaderMaterial
+          vertexShader={TRAIL_VERTEX}
+          fragmentShader={TRAIL_FRAGMENT}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+    </group>
+  );
+}
+
+// ============================================================================
+// Controllo Camera: Damping Esponenziale 120fps + Dolly-In + Macro Flight
+// ============================================================================
+const DEFAULT_TARGET = new THREE.Vector3(0, -0.18, 0);
+
+function CameraRig({
+  ignitionPhase,
+  ignitionStateRef,
+  isModalOpen,
+  macroPlacement,
+}: {
+  ignitionPhase: IgnitionPhase;
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+  isModalOpen: boolean;
+  macroPlacement: OrnamentPlacement | null;
+}) {
+  const controlsRef = useRef<OrbitControlsImpl>(null);
+  const { camera, size } = useThree();
+  const aspect = size.width / Math.max(1, size.height);
+  const portraitFactor = THREE.MathUtils.clamp((0.85 - aspect) / 0.4, 0, 1);
+  const preludeR = 10.8 + portraitFactor * 3.1;
+  const litR = 9.7 + portraitFactor * 3.1;
+  const maxZoomDist = 13.8 + portraitFactor * 3.8;
+
+  const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
+  const desiredTarget = useMemo(() => new THREE.Vector3(), []);
+  const tangent = useMemo(() => new THREE.Vector3(), []);
+  const wasMacro = useRef(false);
+  const savedHorizRadiusRef = useRef(litR);
+  const savedCamYRef = useRef(0.28);
+  const prevPhaseRef = useRef<IgnitionPhase>(ignitionPhase);
+  const transitionGoalRef = useRef<{ r: number; y: number } | null>(null);
+  const lastRecoilRef = useRef(0);
+  const didInitMobileDistRef = useRef(false);
+
+  // Su telefono verticale (portrait) posiziona subito la camera piu indietro per inquadrare tutto l'albero
+  useEffect(() => {
+    if (didInitMobileDistRef.current) return;
+    didInitMobileDistRef.current = true;
+    const initR = ignitionPhase === "prelude" ? preludeR : litR;
+    const curR = Math.hypot(camera.position.x, camera.position.z) || 1;
+    const scale = initR / curR;
+    camera.position.x *= scale;
+    camera.position.z *= scale;
+    savedHorizRadiusRef.current = litR;
+  }, [camera, ignitionPhase, litR, preludeR]);
+
+  useFrame((_, dt) => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const f = damp(5.8, dt);
+
+    if (macroPlacement) {
+      if (!wasMacro.current) {
+        savedHorizRadiusRef.current = THREE.MathUtils.clamp(
+          Math.hypot(camera.position.x, camera.position.z) || litR,
+          4.2,
+          maxZoomDist
+        );
+        savedCamYRef.current = camera.position.y;
+      }
+      wasMacro.current = true;
+      transitionGoalRef.current = null;
+      const ball = macroPlacement.worldBallCenter;
+      const rad = macroPlacement.radialDir;
+      tangent.set(-rad.z, 0, rad.x);
+
+      desiredTarget.copy(ball).add(new THREE.Vector3(0, 0.03, 0));
+      desiredCamPos
+        .copy(ball)
+        .addScaledVector(rad, 1.68)
+        .addScaledVector(tangent, 0.22)
+        .add(new THREE.Vector3(0, 0.12, 0));
+
+      controls.target.lerp(desiredTarget, damp(6.5, dt));
+      camera.position.lerp(desiredCamPos, damp(6.5, dt));
+      controls.update();
+      return;
+    }
+
+    if (wasMacro.current) {
+      const restoreR = savedHorizRadiusRef.current;
+      const restoreY = savedCamYRef.current;
+      controls.target.lerp(DEFAULT_TARGET, f);
+      const currentHoriz = Math.hypot(camera.position.x, camera.position.z) || 1;
+      const angle = Math.atan2(camera.position.x, camera.position.z);
+      desiredCamPos.set(Math.sin(angle) * restoreR, restoreY, Math.cos(angle) * restoreR);
+      camera.position.lerp(desiredCamPos, f);
+      controls.update();
+
+      if (
+        Math.abs(currentHoriz - restoreR) < 0.08 &&
+        Math.abs(camera.position.y - restoreY) < 0.08 &&
+        controls.target.distanceTo(DEFAULT_TARGET) < 0.04
+      ) {
+        wasMacro.current = false;
+      }
+      return;
+    }
+
+    const st = ignitionStateRef.current;
+    if (st.phase !== prevPhaseRef.current) {
+      if (st.phase === "prelude") {
+        transitionGoalRef.current = { r: preludeR, y: -0.1 };
+      } else if (st.phase === "lit" && prevPhaseRef.current === "prelude") {
+        transitionGoalRef.current = { r: litR, y: 0.28 };
+      } else {
+        transitionGoalRef.current = null;
+      }
+      prevPhaseRef.current = st.phase;
+    }
+
+    const curR = Math.hypot(camera.position.x, camera.position.z) || 1;
+
+    if (st.phase === "igniting") {
+      // Leggera rotazione azimutale fluida e dolly-in durante la salita della spirale
+      const angle = Math.atan2(camera.position.x, camera.position.z) + dt * 0.18;
+      const nextR = THREE.MathUtils.lerp(curR, litR, damp(2.4, dt));
+      camera.position.x = Math.sin(angle) * nextR;
+      camera.position.z = Math.cos(angle) * nextR;
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.28, damp(2.4, dt));
+      controls.update();
+      return;
+    }
+
+    // Respiro morbido incrementale durante il climax (senza sovrascrivere lo zoom utente)
+    const climaxRecoil =
+      st.climax > 0.001 && st.climax < 0.99
+        ? Math.pow(Math.sin(st.climax * Math.PI), 1.35) * 0.17
+        : 0;
+    const recoilDelta = climaxRecoil - lastRecoilRef.current;
+    lastRecoilRef.current = climaxRecoil;
+    if (Math.abs(recoilDelta) > 0.0001) {
+      const nextR = Math.max(4.2, curR + recoilDelta);
+      const scale = nextR / curR;
+      camera.position.x *= scale;
+      camera.position.z *= scale;
+      controls.update();
+    }
+
+    if (transitionGoalRef.current) {
+      const { r: goalR, y: goalY } = transitionGoalRef.current;
+      const nextR = THREE.MathUtils.lerp(curR, goalR, damp(3.2, dt));
+      const scale = nextR / curR;
+      camera.position.x *= scale;
+      camera.position.z *= scale;
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, goalY, damp(3.2, dt));
+      controls.update();
+
+      if (Math.abs(nextR - goalR) < 0.05 && Math.abs(camera.position.y - goalY) < 0.04) {
+        transitionGoalRef.current = null;
+      }
+    }
+  });
+
+  const isMacro = Boolean(macroPlacement);
 
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
+      enabled={!isMacro && !isModalOpen}
+      onStart={() => {
+        transitionGoalRef.current = null;
+      }}
       target={[0, -0.18, 0]}
       enablePan={false}
-      enableZoom={false}
+      enableZoom={true}
+      zoomSpeed={0.85}
+      minDistance={4.2}
+      maxDistance={maxZoomDist}
       enableDamping
       dampingFactor={0.05}
-      minPolarAngle={Math.PI * 0.34}
-      maxPolarAngle={Math.PI * 0.54}
-      autoRotate={!isModalOpen}
-      autoRotateSpeed={0.45}
-      onStart={() => {
-        desiredAzimuthRef.current = null;
-      }}
+      minPolarAngle={Math.PI * 0.28}
+      maxPolarAngle={Math.PI * 0.56}
+      autoRotate={!isMacro && !isModalOpen && ignitionPhase !== "igniting"}
+      autoRotateSpeed={ignitionPhase === "prelude" ? 0.28 : 0.45}
     />
+  );
+}
+
+// ============================================================================
+// Post-Processing con Vero Bokeh Ottico (DepthOfField) Damping 120fps
+// ============================================================================
+function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | null }) {
+  const dofRef = useRef<DepthOfFieldEffect>(null);
+
+  useFrame((_, dt) => {
+    const dof = dofRef.current;
+    if (!dof) return;
+
+    const targetBokeh = macroPlacement ? 5.2 : 0;
+    dof.bokehScale = THREE.MathUtils.lerp(dof.bokehScale, targetBokeh, damp(7.5, dt));
+
+    if (macroPlacement && dof.target) {
+      dof.target.lerp(macroPlacement.worldBallCenter, damp(10, dt));
+    }
+  });
+
+  return (
+    <EffectComposer multisampling={0}>
+      <DepthOfField
+        ref={dofRef}
+        target={[0, -0.3, 0]}
+        worldFocusRange={0.9}
+        focalLength={0.055}
+        bokehScale={0}
+        resolutionScale={0.5}
+      />
+      <Bloom mipmapBlur levels={5} luminanceThreshold={0.94} intensity={0.98} radius={0.62} />
+      <Vignette eskil={false} offset={0.18} darkness={0.74} />
+    </EffectComposer>
+  );
+}
+
+// ============================================================================
+// Particelle Ambientali Oro Controllate via Ref
+// ============================================================================
+function GoldAmbientSparkles({
+  ignitionStateRef,
+}: {
+  ignitionStateRef: MutableRefObject<IgnitionLiveState>;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+
+  useFrame(() => {
+    if (groupRef.current) {
+      groupRef.current.visible = getEffectiveSpiral(ignitionStateRef.current) > 0.25;
+    }
+  });
+
+  return (
+    <group ref={groupRef} visible={false}>
+      <Sparkles count={50} scale={[5.5, 5.5, 5.5]} size={2.1} speed={0.3} opacity={0.58} color="#f2cf7e" />
+    </group>
   );
 }
 
@@ -1402,10 +3756,16 @@ export function ChristmasTreeScene({
   openedIds,
   isModalOpen,
   focusedCardId,
+  macroCardId,
+  ignitionPhase,
+  ignitionStateRef,
   onSelectCard,
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
   const baubleTextures = useMemo(() => createLuxuryBaubleTextures(), []);
+  const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+  const hideHtml = ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId);
 
   const openedCount = useMemo(
     () => cards.filter((c) => openedIds.has(c.id)).length,
@@ -1413,18 +3773,23 @@ export function ChristmasTreeScene({
   );
   const openedRatio = cards.length > 0 ? openedCount / cards.length : 0;
 
-  const targetAzimuth = useMemo(() => {
-    if (!focusedCardId) return null;
-    const match = placements.find((p) => p.card.id === focusedCardId);
-    return match ? match.azimuth : null;
-  }, [focusedCardId, placements]);
+  const macroPlacement = useMemo(() => {
+    const id = macroCardId || (isModalOpen ? focusedCardId : null);
+    if (!id) return null;
+    return placements.find((p) => p.card.id === id) || null;
+  }, [macroCardId, isModalOpen, focusedCardId, placements]);
+
+  const isCoarsePointer = useMemo(
+    () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches,
+    []
+  );
 
   return (
     <div className="absolute inset-0 w-full h-full">
       <WebGLErrorBoundary>
         <Canvas
-          dpr={[1, 2]}
-          camera={{ position: [0, 0.28, 9.7], fov: 42 }}
+          dpr={isCoarsePointer ? [1, 1.5] : [1, 2]}
+          camera={{ position: [0, -0.1, 10.8], fov: 42 }}
           gl={{
             antialias: true,
             powerPreference: "high-performance",
@@ -1433,9 +3798,9 @@ export function ChristmasTreeScene({
           }}
         >
           <color attach="background" args={["#040c09"]} />
-          <fog attach="fog" args={["#040c09", 10.5, 22]} />
+          <fog attach="fog" args={["#040c09", 17.5, 30]} />
 
-          <Environment resolution={256} frames={1} environmentIntensity={1.15}>
+          <Environment resolution={256} frames={1} environmentIntensity={0.45}>
             <color attach="background" args={["#06130e"]} />
             <Lightformer
               form="rect"
@@ -1471,21 +3836,17 @@ export function ChristmasTreeScene({
             />
           </Environment>
 
-          <hemisphereLight args={["#cfe3d6", "#1a2a1e", 0.58]} />
-          <ambientLight intensity={0.34} color="#dce8e0" />
-          <directionalLight position={[4.5, 6, 5]} intensity={1.0} color="#fff2db" />
+          <SceneLighting ignitionStateRef={ignitionStateRef} />
 
-          <pointLight position={[2.2, 0.8, 2.2]} intensity={3.0} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[-2.2, 0.2, 2.0]} intensity={2.6} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[0, -1.2, -2.4]} intensity={2.4} color="#ffca70" distance={6.5} decay={2} />
-          <pointLight position={[0, -1.6, 2.3]} intensity={2.2} color="#ffd894" distance={6.0} decay={2} />
-
-          <group position={[0, -0.58, 0]} scale={0.93}>
-            <TreeTrunkAndGifts />
+          <group position={[0, TREE_OFFSET_Y, 0]} scale={TREE_SCALE}>
+            <TreeTrunkAndGifts ignitionStateRef={ignitionStateRef} />
             <RealisticFirFoliage />
-            <WarmFairyLightsAndGarland openedRatio={openedRatio} />
+            <WarmFairyLightsAndGarland openedRatio={openedRatio} ignitionStateRef={ignitionStateRef} />
+            <IgnitionSpiralWave ignitionStateRef={ignitionStateRef} />
             <LayeredSecondaryBaubles placements={placements} />
-            <ApexStar />
+            <ApexStar ignitionStateRef={ignitionStateRef} />
+            <ApexClimaxBurst ignitionStateRef={ignitionStateRef} />
+            <ClimaxStardustShower ignitionStateRef={ignitionStateRef} />
 
             {placements.map((placement, idx) => (
               <OrnamentNode
@@ -1493,28 +3854,84 @@ export function ChristmasTreeScene({
                 placement={placement}
                 index={idx}
                 isOpened={openedIds.has(placement.card.id)}
-                hideHtml={isModalOpen}
+                isHovered={hoveredCardId === placement.card.id}
+                hideHtml={hideHtml}
+                ignitionStateRef={ignitionStateRef}
                 textures={baubleTextures}
                 onSelect={onSelectCard}
+                onHoverChange={setHoveredCardId}
               />
             ))}
           </group>
 
-          <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
-          <Sparkles count={50} scale={[5.5, 5.5, 5.5]} size={2.1} speed={0.3} opacity={0.6} color="#f2cf7e" />
-
-          <CameraRig
-            isModalOpen={isModalOpen}
-            targetAzimuth={targetAzimuth}
-            focusedCardId={isModalOpen ? focusedCardId : null}
+          <OrnamentLabelProjector
+            placements={placements}
+            hideHtml={hideHtml}
+            labelRefs={labelRefs}
           />
 
-          <EffectComposer multisampling={0}>
-            <Bloom mipmapBlur luminanceThreshold={0.92} intensity={1.05} radius={0.64} />
-            <Vignette eskil={false} offset={0.18} darkness={0.74} />
-          </EffectComposer>
+          <MagicStardustTrail active={!hideHtml} />
+
+          <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
+          <GoldAmbientSparkles ignitionStateRef={ignitionStateRef} />
+
+          <CameraRig
+            ignitionPhase={ignitionPhase}
+            ignitionStateRef={ignitionStateRef}
+            isModalOpen={isModalOpen}
+            macroPlacement={macroPlacement}
+          />
+
+          <PostEffects macroPlacement={macroPlacement} />
         </Canvas>
       </WebGLErrorBoundary>
+
+      {/* Tag 3D proiettati nativamente in React (zero portali createRoot) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
+        {placements.map((placement) => {
+          const isOpened = openedIds.has(placement.card.id);
+          const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
+          return (
+            <div
+              key={placement.card.id}
+              ref={(el) => {
+                labelRefs.current[placement.card.id] = el;
+              }}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                opacity: 0,
+                pointerEvents: "none",
+                willChange: "transform, opacity",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onSelectCard(placement.card)}
+                onMouseEnter={() => setHoveredCardId(placement.card.id)}
+                onMouseLeave={() => setHoveredCardId(null)}
+                tabIndex={hideHtml ? -1 : 0}
+                aria-hidden={hideHtml}
+                className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
+                  isOpened
+                    ? `bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
+                    : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
+                }`}
+              >
+                {isOpened ? (
+                  <span className={`text-[11px] ${colors.starColor}`}>✦</span>
+                ) : (
+                  <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
+                )}
+                <span className="font-serif-luxury text-[14.5px] font-medium tracking-wide">
+                  {placement.card.nome}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

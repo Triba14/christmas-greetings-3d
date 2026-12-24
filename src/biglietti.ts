@@ -2,21 +2,19 @@
  * ============================================================================
  *  BIGLIETTI DI NATALE — Configurazione e Dediche
  * ============================================================================
- *  Modifica liberamente questo file per personalizzare nomi, saluti, dediche,
- *  firma e P.S. della tua famiglia.
- *
- *  Suggerimento:
- *  - Usa "\n\n" dentro `messaggio` per andare a capo con un nuovo paragrafo.
- *  - `id` deve essere unico, senza spazi né accenti (es. "mamma", "zio-marco").
- *    Serve anche per aprire direttamente un biglietto tramite link:
- *    es. https://tuosito.it/?per=mamma
- *  - `simbolo`: "stella" | "pino" | "fiocco" | "luna"
- *  - `sigillo`: "bordeaux" | "oro" | "bosco"
- * ============================================================================
  */
 
 export type SimboloOrnamento = "stella" | "pino" | "fiocco" | "luna";
-export type ColoreSigillo = "bordeaux" | "oro" | "bosco";
+export type ColoreSigillo =
+  | "bordeaux"
+  | "blu"
+  | "oro"
+  | "platino"
+  | "prugna"
+  | "bosco"
+  | "rame"
+  | "ottanio"
+  | "rosa";
 
 export interface BigliettoFamiglia {
   id: string;
@@ -39,14 +37,10 @@ export interface NataleConfig {
 }
 
 export const NATALE_CONFIG: NataleConfig = {
-  titolo: "Sotto l'Albero",
-  sottotitolo: "Ruota l'albero e tocca il tuo nome",
-  data: "Vigilia di Natale · 2026",
-
-  // Sostituisci con il tuo nome (comparirà in calligrafia in fondo ai biglietti)
-  firma: "Con affetto, Matteo",
-
-  // Suoni soffusi (fruscio della carta e arpeggio celesta) attivi di default
+  titolo: "Felice Natale",
+  sottotitolo: "Ruota o zooma l'albero e tocca il tuo nome",
+  data: "La Nostra Vigilia 2026",
+  firma: "Con affetto, Giuseppe",
   suoniAttiviDefault: true,
 
   BIGLIETTI: [
@@ -58,63 +52,96 @@ export const NATALE_CONFIG: NataleConfig = {
       sigillo: "bordeaux",
       saluto: "Cara Mamma,",
       messaggio:
-        "Anche quest'anno hai trasformato ogni giorno normale in qualcosa che sa di casa, con quella cura silenziosa che dai sempre per scontata ma che per noi è tutto.\n\nGrazie per la pazienza infinita, per i consigli dati al momento giusto e per il calore che metti in ogni piccola cosa. Ti auguro un Natale lento, sereno e pieno di cose belle esattamente come te.",
-      ps: "Promesso: stasera sparecchio io. (E questa volta non sparisco sul divano dopo il panettone.)",
+        "A Natale sembra sempre che tutto funzioni da solo per magia, ma lo sappiamo tutti che dietro c'è una sola regista che tiene in piedi la baracca.\n\nAlmeno per due giorni stacca pure tu e lascia fare agli altri. Buon Natale!",
+      ps: "Niente pacchetti materiali quest'anno: l'intelligenza artificiale mi ha assicurato che la mia affascinante presenza basta e avanza (e guai a smentirla)!",
     },
     {
       id: "papa",
       nome: "Papà",
       iniziale: "P",
       simbolo: "pino",
-      sigillo: "bosco",
+      sigillo: "blu",
       saluto: "Caro Papà,",
       messaggio:
-        "Sei sempre il punto fermo quando tutto corre troppo veloce: poche parole quando serve, tanta presenza quando conta davvero.\n\nGrazie per tutto quello che mi hai insegnato, anche senza mai farci un discorso sopra. Che questo Natale ti porti un po' di meritato riposo, buon vino e zero imprevisti.",
-      ps: "Ho controllato: quest'anno le lucine dell'albero funzionano tutte al primo colpo. Un piccolo miracolo.",
+        "Con te non servono grandi discorsi, si va dritti al punto.\n\nBuon Natale Pa'! Tieni duro con Gianfranco che in questo fine anno rompe le scatole a lavoro, ma almeno a Natale stacca un po' la testa!",
+      ps: "Niente regali materiali quest'anno: almeno su questo non possiamo litigare. Tanto lo sappiamo che discutiamo sempre, ma alla fine ci vogliamo bene lo stesso!",
     },
     {
-      id: "nonna",
-      nome: "Nonna",
-      iniziale: "N",
+      id: "nonnarosetta",
+      nome: "Nonna Rosetta",
+      iniziale: "R",
       simbolo: "fiocco",
       sigillo: "oro",
-      saluto: "Cara Nonna,",
+      saluto: "Cara Nonna Rosetta,",
       messaggio:
-        "Il Natale ha il profumo delle tue mani, delle storie raccontate sempre con lo stesso sorriso e dell'abbraccio che fa passare ogni pensiero.\n\nSei la memoria più bella di questa famiglia. Ti auguro tanta salute, giornate luminose e tutto l'amore che ci regali da sempre.",
-      ps: "Nessuno al mondo farà mai il brodo buono come il tuo. Nemmeno provandoci con l'intelligenza artificiale.",
+        "Durante l'anno ognuno corre per i fatti suoi, ma a Natale alla fine ci si ritrova sempre tutti attorno allo stesso tavolo.\n\nBuon Natale Nonna, goditi la serata e tutta la banda riunita!",
+      ps: "Per quest'anno niente pacchetti da scartare, ma prometto ufficialmente di fare il bis (e il tris) di cassate. Quello vale molto di più!",
     },
     {
-      id: "nonno",
-      nome: "Nonno",
-      iniziale: "N",
+      id: "ziaalessandra",
+      nome: "Zia Alessandra",
+      iniziale: "A",
       simbolo: "luna",
-      sigillo: "bordeaux",
-      saluto: "Caro Nonno,",
+      sigillo: "prugna",
+      saluto: "Cara Zia Alessandra,",
       messaggio:
-        "Ogni volta che ci ritroviamo attorno a questo tavolo, basta una tua battuta per farci sentire subito a casa.\n\nGrazie per la tua saggezza gentile e per come sai guardare le cose con calma e ironia. Buon Natale di cuore, con l'augurio di brindare ancora tantissime volte insieme.",
-      ps: "Stasera a tombola siamo alleati, ma non dirlo agli altri.",
+        "Dopo un anno passato avanti e indietro sul traghetto per Malta tra imbarchi e stress, almeno a Natale resta sulla terraferma!\n\nLascia il lavoro al porto per qualche giorno e goditi un po' di tregua. Buon Natale zia!",
+      ps: "Niente pacchi pesanti quest'anno: regalo 100% digitale, zero valigie e nessun imbarco da gestire!",
     },
     {
-      id: "sorella",
-      nome: "Elena",
-      iniziale: "E",
+      id: "ziomaurizio",
+      nome: "Zio Maurizio",
+      iniziale: "M",
       simbolo: "stella",
-      sigillo: "oro",
-      saluto: "Cara Elena,",
+      sigillo: "bosco",
+      saluto: "Caro Zio Maurizio,",
       messaggio:
-        "Tra mille impegni, corse e messaggi mandati al volo, resti sempre la complice migliore che potessi desiderare.\n\nSono fiero di tutto quello che stai costruendo e ti auguro un anno nuovo leggero, pieno di risate vere e di strade che ti portino esattamente dove vuoi.",
-      ps: "Vale per 1 (uno) caffè pagato quando hai bisogno di lamentarti del mondo senza interruzioni.",
+        "Anche se sei lontano a Milano e quest'anno non sei al tavolo con noi, la tecnologia almeno a qualcosa serve: accorciare i chilometri e farti arrivare gli auguri in tempo reale.\n\nBuon Natale zio, spero di rivederci presto qui giù e che il 2027 vada alla grande!",
+      ps: "Niente pacchi col corriere: consegna diretta sul telefono fino a Milano, zero traffico in tangenziale e zero attese. Buon Natale zio, e restate sani!",
     },
     {
-      id: "fratello",
-      nome: "Luca",
-      iniziale: "L",
-      simbolo: "pino",
-      sigillo: "bosco",
-      saluto: "Caro Luca,",
+      id: "ziarossana",
+      nome: "Zia Rossana",
+      iniziale: "R",
+      simbolo: "fiocco",
+      sigillo: "oro",
+      saluto: "Cara Zia Rossana,",
       messaggio:
-        "Anche se non ce lo diciamo quasi mai, sapere che ci sei sempre è una delle sicurezze più grandi che ho.\n\nTi auguro un Natale pieno di serenità, belle soddisfazioni e serate passate a ridere fino a tardi come quando eravamo piccoli.",
-      ps: "Il regalo fisico è nascosto bene: guarda dietro l'ultimo posto dove cercheresti.",
+        "Buon Natale zia! Su una cosa ci capiamo sempre al volo: quando si sceglie qualcosa, vale sempre la pena puntare sulle cose belle, senza guardare troppo il cartellino.\n\nTi auguro delle belle feste e un 2027 pieno di belle novità e di ottimi acquisti!",
+      ps: "Niente pacchetti fisici quest'anno: tanto con lo shopping sei già avanti di almeno due stagioni, quindi ho preferito un pensiero digitale che non occupa spazio!",
+    },
+    {
+      id: "ziogiovanni",
+      nome: "Zio Giovanni",
+      iniziale: "G",
+      simbolo: "pino",
+      sigillo: "blu",
+      saluto: "Caro Zio Giovanni,",
+      messaggio:
+        "Dopo tutte le sere passate fino a tardi al mercato, a Natale la serranda resta giù e finalmente passi dall'altra parte del bancone: seduto comodo a tavola.\n\nBuon Natale zio, speriamo in un gran 2027... e che il Milan ci faccia arrabbiare un po' meno!",
+      ps: "Niente regali materiali quest'anno: almeno questo è a km 0 e non occupa spazio in magazzino. Per i regali veri speriamo ci pensi il Milan!",
+    },
+    {
+      id: "niccolo",
+      nome: "Niccolò",
+      iniziale: "N",
+      simbolo: "stella",
+      sigillo: "ottanio",
+      saluto: "Caro Niccolò,",
+      messaggio:
+        "A Natale hai il permesso di chiudere i libri di psicologia e non analizzarci tutti a tavola, anche se qui in famiglia di casi studio ne avresti parecchi.\n\nBuon Natale! Goditi la pausa dai libri e teniamo duro col Milan pure nel 2027.",
+      ps: "Niente regali materiali: prendilo come un esperimento psicologico sul distacco dagli oggetti... e comunque un po' di terapia ci serve già per seguire il Milan!",
+    },
+    {
+      id: "gaia",
+      nome: "Gaia",
+      iniziale: "G",
+      simbolo: "luna",
+      sigillo: "rosa",
+      saluto: "Cara Gaia,",
+      messaggio:
+        "Buon Natale Gaia! Ti auguro un 2027 pieno di belle serate, cassa dritta e gattini ovunque.\n\nGoditi questi giorni come ti pare e spero che l'anno nuovo ti porti esattamente quello che cerchi.",
+      ps: "Niente pacchetti fisici quest'anno: tanto si sa che a Natale alla fine l'unica cosa che piace davvero ai gatti è la scatola vuota!",
     },
   ],
 };
