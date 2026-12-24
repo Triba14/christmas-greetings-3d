@@ -95,6 +95,16 @@ export function App() {
   const carillonStartTimerRef = useRef<number | null>(null);
   const macroTimerRef = useRef<number | null>(null);
   const lastShimmerBucket = useRef<number>(-1);
+  const dockBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    if (!focusedCardId) return;
+    dockBtnRefs.current[focusedCardId]?.scrollIntoView({
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+  }, [focusedCardId]);
 
   const cards = NATALE_CONFIG.BIGLIETTI;
 
@@ -453,7 +463,7 @@ export function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.65 }}
-            className="fixed inset-0 z-30 flex flex-col items-center justify-between py-[max(28px,env(safe-area-inset-top))] pb-[max(28px,env(safe-area-inset-bottom))] px-6 pointer-events-none"
+            className="fixed inset-0 z-30 flex flex-col items-center justify-between pt-[max(24px,env(safe-area-inset-top))] pb-[max(24px,env(safe-area-inset-bottom))] px-6 pointer-events-none"
           >
             <div className="text-center mt-3 flex flex-col items-center">
               <h1 className="font-serif-luxury font-medium tracking-[0.04em] text-[clamp(2.35rem,6.8vw,3.35rem)] leading-[1.04] luxury-silver-title">
@@ -496,14 +506,22 @@ export function App() {
                     cy="50"
                     r="44"
                     fill="none"
+                    stroke="rgba(245,217,142,0.26)"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    strokeDasharray={IGNITE_RING_CIRCUMFERENCE}
+                    style={{ strokeDashoffset: holdDashOffset }}
+                  />
+                  <motion.circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    fill="none"
                     stroke="#f5d98e"
                     strokeWidth="2.6"
                     strokeLinecap="round"
                     strokeDasharray={IGNITE_RING_CIRCUMFERENCE}
-                    style={{
-                      strokeDashoffset: holdDashOffset,
-                      filter: "drop-shadow(0 0 8px rgba(245,217,142,0.85))",
-                    }}
+                    style={{ strokeDashoffset: holdDashOffset }}
                   />
                 </svg>
 
@@ -584,7 +602,7 @@ export function App() {
                   onClick={handleReplayIgnition}
                   aria-label="Rivivi accensione"
                   title="Rivivi accensione"
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/80 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] transition-all cursor-pointer"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/80 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
                 >
                   <SparklesIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
@@ -595,7 +613,7 @@ export function App() {
                   aria-label="Attiva o disattiva Carillon di Vigilia"
                   aria-pressed={carillonOn}
                   title="Carillon di Vigilia"
-                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full grid place-items-center backdrop-blur-xl border transition-all cursor-pointer ${
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center backdrop-blur-xl border active:scale-95 transition-all cursor-pointer ${
                     carillonOn
                       ? "bg-[#c9a45c]/22 border-[#f0d797]/75 text-[#fff4d4] shadow-[inset_0_1px_0_rgba(255,244,212,0.28),0_0_18px_rgba(240,215,151,0.32)]"
                       : "bg-[#06120e]/70 border-[#dfc07c]/28 text-[#f0d797]/80 shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd]"
@@ -614,7 +632,7 @@ export function App() {
                   aria-label="Attiva o disattiva suoni"
                   aria-pressed={soundEnabled}
                   title="Suoni"
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/85 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] transition-all cursor-pointer"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full grid place-items-center bg-[#06120e]/70 border border-[#dfc07c]/28 text-[#f0d797]/85 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd] active:scale-95 transition-all cursor-pointer"
                 >
                   {soundEnabled ? (
                     <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -631,7 +649,7 @@ export function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.7 }}
-              className="fixed top-0 inset-x-0 z-20 pt-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:pt-[max(20px,env(safe-area-inset-top))] px-4 text-center pointer-events-none flex flex-col items-center"
+              className="fixed top-0 inset-x-0 z-20 pt-[calc(max(10px,env(safe-area-inset-top))+46px)] sm:pt-[max(20px,env(safe-area-inset-top))] px-4 text-center pointer-events-none flex flex-col items-center"
             >
               <h1 className="font-serif-luxury font-medium tracking-[0.04em] text-[clamp(2rem,6vw,3.05rem)] leading-[1.03] luxury-gold-title">
                 {NATALE_CONFIG.titolo}
@@ -685,13 +703,16 @@ export function App() {
               aria-label="Selezione rapida familiare"
               className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] inset-x-0 z-20 flex justify-center px-3 pointer-events-none"
             >
-              <div className="pointer-events-auto max-w-full flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-full bg-[#06120e]/76 border border-[#dfc07c]/26 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_16px_42px_rgba(0,0,0,0.6)] overflow-x-auto no-scrollbar">
+              <div className="pointer-events-auto max-w-full flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-[#06120e]/76 border border-[#dfc07c]/26 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_16px_42px_rgba(0,0,0,0.6)] overflow-x-auto no-scrollbar dock-edge-mask touch-pan-x">
                 {cards.map((card) => {
                   const isOpened = openedIds.has(card.id);
                   const style = DOCK_LIT_STYLES[card.sigillo] || DOCK_LIT_STYLES.oro;
                   return (
                     <button
                       key={card.id}
+                      ref={(el) => {
+                        dockBtnRefs.current[card.id] = el;
+                      }}
                       type="button"
                       onClick={() => handleSelectCard(card)}
                       className={`flex items-center gap-1.5 px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-full font-serif-luxury text-[14px] sm:text-[15px] transition-all shrink-0 cursor-pointer border ${

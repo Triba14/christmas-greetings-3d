@@ -46,6 +46,39 @@ function smootherstep(t: number, edge0: number, edge1: number): number {
   return u * u * u * (u * (u * 6 - 15) + 10);
 }
 
+let paperGrainInitialized = false;
+function ensurePaperGrainBitmap() {
+  if (paperGrainInitialized || typeof document === "undefined") return;
+  paperGrainInitialized = true;
+  try {
+    const size = 96;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let seed = 48271;
+    const nextRand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < 620; i++) {
+      const x = Math.floor(nextRand() * size);
+      const y = Math.floor(nextRand() * size);
+      const dark = nextRand() > 0.45;
+      ctx.fillStyle = dark ? "rgba(120, 95, 65, 0.032)" : "rgba(255, 255, 255, 0.045)";
+      ctx.fillRect(x, y, 1, 1);
+    }
+
+    const dataUrl = canvas.toDataURL("image/png");
+    document.documentElement.style.setProperty("--paper-grain", `url("${dataUrl}")`);
+  } catch {
+    // Fallback silenzioso senza grana
+  }
+}
+
 export function InvitationModal({
   card,
   dateLabel,
@@ -57,8 +90,6 @@ export function InvitationModal({
   // Stati discreti minimi (nessun update a 60fps!)
   const [hasOpened, setHasOpened] = useState(false);
   const [isReading, setIsReading] = useState(false);
-  const [flapBehind, setFlapBehind] = useState(false);
-  const [cardAboveEnvelope, setCardAboveEnvelope] = useState(false);
   const [isPressing, setIsPressing] = useState(false);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -69,20 +100,25 @@ export function InvitationModal({
   const startY = useRef(0);
   const holdStart = useRef(0);
   const rafId = useRef<number | null>(null);
-  const isSwiping = useRef(false);
   const openedTriggered = useRef(false);
+  const markedOpenedRef = useRef(false);
+  const isPressingRef = useRef(false);
+  const holdProgressRef = useRef(0);
+  const swipeProgressRef = useRef(0);
+  const lastMoveYRef = useRef(0);
+  const lastMoveTimeRef = useRef(0);
+  const velocityYRef = useRef(0);
   const lastTickBucket = useRef(-1);
-  const lastSwipeBucket = useRef(0);
-  const startFlapAngleRef = useRef(0);
   const rustle2Played = useRef(false);
   const settleHapticPlayed = useRef(false);
   const masterAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const progressDecayAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const pullDecayAnimRef = useRef<ReturnType<typeof animate> | null>(null);
 
   // MotionValues puri per gesture e timeline unica 0 -> 1
   const gestureProgress = useMotionValue(0);
   const ringDashOffset = useTransform(gestureProgress, [0, 1], [RING_CIRCUMFERENCE, 0]);
-  const dragFlapMV = useMotionValue(0);
-  const dragFlapSpring = useSpring(dragFlapMV, { stiffness: 320, damping: 28 });
+  const pullY = useMotionValue(0);
 
   const openT = useMotionValue(0);
 
@@ -92,62 +128,46 @@ export function InvitationModal({
   const rotateX = useSpring(tiltXRaw, { stiffness: 145, damping: 22 });
   const rotateY = useSpring(tiltYRaw, { stiffness: 145, damping: 22 });
 
-  const sheenX = useTransform(rotateY, [-6, 6], ["18%", "82%"]);
-  const sheenY = useTransform(rotateX, [-6, 6], ["82%", "18%"]);
-  const envSheenGradient = useTransform(
-    [sheenX, sheenY],
-    ([x, y]) =>
-      `radial-gradient(circle 190px at ${x} ${y}, rgba(240,215,151,0.28), transparent 70%)`
-  );
-  const cardSheenGradient = useTransform(
-    [sheenX, sheenY],
-    ([x, y]) =>
-      `radial-gradient(circle 280px at ${x} ${y}, rgba(240,215,151,0.26) 0%, rgba(201,164,92,0.07) 42%, transparent 74%)`
-  );
+  const sheenOffsetX = useTransform(rotateY, [-6, 6], [-48, 48]);
+  const sheenOffsetY = useTransform(rotateX, [-6, 6], [48, -48]);
 
   // Trasformazioni 100% GPU della Busta (lockstep sub-pixel)
   const envY = useTransform(
     openT,
     (t) => 82 * smootherstep(t, 0.16, 0.56) + 170 * smootherstep(t, 0.48, 0.9)
   );
+  const envYCombined = useTransform([envY, pullY], ([ey, py]) => Number(ey) + Number(py));
   const envScale = useTransform(openT, (t) => 1 - 0.1 * smootherstep(t, 0.18, 0.9));
   const envOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.54, 0.88));
   const chromeOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.18));
 
-  // Lembo 3D a doppia faccia (parte dall'angolo trascinato col dito)
-  const flapRotateX = useTransform([openT, dragFlapSpring], ([t, drag]) => {
-    const tNum = Number(t);
-    const dragNum = Number(drag);
-    if (tNum <= 0) return dragNum;
-    return startFlapAngleRef.current + (180 - startFlapAngleRef.current) * smootherstep(tNum, 0.01, 0.4);
-  });
+  // Lembo 3D a doppia faccia: resta sigillato fino alla rottura della ceralacca, poi ruota 0° -> 180°
+  const flapRotateX = useTransform(openT, (t) => 180 * smootherstep(t, 0.01, 0.4));
+  const flapZ = useTransform(flapRotateX, (deg) => (deg >= 90 ? 15 : 35));
 
   // Sigillo
   const sealScale = useTransform(openT, (t) => 1 + 0.14 * smootherstep(t, 0.0, 0.18));
   const sealOpacity = useTransform(openT, (t) => 1 - smootherstep(t, 0.0, 0.18));
 
   // Unico vero Biglietto su curva di Bézier quadratica continua C²
+  const cardZ = useTransform(openT, (t) => (t >= 0.56 ? 45 : 20));
   const cardY = useTransform(openT, (t) => {
     const u = smootherstep(t, 0.16, 0.98);
     const oneMinusU = 1 - u;
     return 142 * oneMinusU * oneMinusU - 430 * u * oneMinusU;
   });
+  const cardYCombined = useTransform([cardY, pullY], ([cy, py]) => Number(cy) + Number(py));
   const cardScale = useTransform(openT, (t) => 0.74 + 0.26 * smootherstep(t, 0.22, 0.98));
   const cardClip = useTransform(openT, (t) => {
+    if (t >= 0.78) return "none";
     const topPct = 14 * (1 - smootherstep(t, 0.08, 0.28));
     const bottomPct =
       54 * (1 - smootherstep(t, 0.22, 0.78)) - 22 * smootherstep(t, 0.62, 0.96);
     const padPct = 14 * smootherstep(t, 0.22, 0.56);
-    return `inset(${topPct - padPct}% ${-padPct}% ${bottomPct}% ${-padPct}% round 6px)`;
+    return `inset(${topPct - padPct}% ${-padPct}% ${bottomPct}% ${-padPct}%)`;
   });
   const bodyOpacity = useTransform(openT, (t) => smootherstep(t, 0.56, 0.94));
   const actionsOpacity = useTransform(openT, (t) => smootherstep(t, 0.72, 1.0));
-
-  useMotionValueEvent(flapRotateX, "change", (deg) => {
-    if (deg >= 90 && !flapBehind) {
-      setFlapBehind(true);
-    }
-  });
 
   useMotionValueEvent(openT, "change", (t) => {
     if (t >= 0.22 && !rustle2Played.current) {
@@ -156,8 +176,7 @@ export function InvitationModal({
       soundEngine.playEnvelopeSlidePulse(0.9);
       haptics.iosMilestoneTick();
     }
-    if (t >= 0.56 && !cardAboveEnvelope) {
-      setCardAboveEnvelope(true);
+    if (t >= 0.56 && !settleHapticPlayed.current && t < 0.9) {
       soundEngine.playEnvelopeSlidePulse(0.75);
       haptics.iosMilestoneTick();
     }
@@ -189,36 +208,55 @@ export function InvitationModal({
       cancelAnimationFrame(rafId.current);
       rafId.current = null;
     }
+    progressDecayAnimRef.current?.stop();
+    progressDecayAnimRef.current = null;
+    pullDecayAnimRef.current?.stop();
 
-    startFlapAngleRef.current = dragFlapSpring.get();
     tiltXRaw.set(0);
     tiltYRaw.set(0);
     gestureProgress.set(1);
+    isPressingRef.current = false;
     setIsPressing(false);
     setHasOpened(true);
-    onMarkOpened(card);
 
     haptics.sealBreak();
     soundEngine.playEnvelopeSlidePulse(1.1);
     soundEngine.playWarmCelestaChord();
     soundEngine.playPaperRustle(0.24, 0.07);
 
+    // Riporta a zero la leggera trazione verso l'alto in continuità C¹ con openT
+    pullDecayAnimRef.current = animate(pullY, 0, {
+      duration: 0.32,
+      ease: [0.22, 1, 0.36, 1],
+    });
+
     masterAnimRef.current = animate(openT, 1, {
-      duration: 1.56,
+      duration: 1.52,
       ease: "linear",
       onComplete: () => {
         setIsReading(true);
+        if (!markedOpenedRef.current) {
+          markedOpenedRef.current = true;
+          onMarkOpened(card);
+        }
       },
     });
-  }, [card, dragFlapSpring, gestureProgress, onMarkOpened, openT, tiltXRaw, tiltYRaw]);
+  }, [card, gestureProgress, onMarkOpened, openT, pullY, tiltXRaw, tiltYRaw]);
 
   useEffect(() => {
+    ensurePaperGrainBitmap();
     return () => {
       if (rafId.current) cancelAnimationFrame(rafId.current);
       masterAnimRef.current?.stop();
+      progressDecayAnimRef.current?.stop();
+      pullDecayAnimRef.current?.stop();
+      if (openedTriggered.current && !markedOpenedRef.current) {
+        markedOpenedRef.current = true;
+        onMarkOpened(card);
+      }
       haptics.stop();
     };
-  }, []);
+  }, [card, onMarkOpened]);
 
   // Giroscopio in modalità lettura
   useEffect(() => {
@@ -240,30 +278,41 @@ export function InvitationModal({
       rafId.current = null;
     }
     activePointerId.current = null;
-    isSwiping.current = false;
+    holdProgressRef.current = 0;
+    swipeProgressRef.current = 0;
+    velocityYRef.current = 0;
     lastTickBucket.current = -1;
-    lastSwipeBucket.current = 0;
     if (!openedTriggered.current) {
+      isPressingRef.current = false;
       setIsPressing(false);
-      gestureProgress.set(0);
-      dragFlapMV.set(0);
+      progressDecayAnimRef.current?.stop();
+      progressDecayAnimRef.current = animate(gestureProgress, 0, {
+        duration: 0.26,
+        ease: [0.22, 1, 0.36, 1],
+      });
+      pullDecayAnimRef.current?.stop();
+      pullDecayAnimRef.current = animate(pullY, 0, {
+        duration: 0.28,
+        ease: [0.22, 1, 0.36, 1],
+      });
     }
   };
 
   const stepHold = (ts: number) => {
-    if (activePointerId.current === null || isSwiping.current || openedTriggered.current) return;
+    if (activePointerId.current === null || openedTriggered.current) return;
     const elapsed = ts - holdStart.current;
-    const nextProgress = Math.min(1, elapsed / 540);
-    gestureProgress.set(nextProgress);
+    holdProgressRef.current = Math.min(1, elapsed / 540);
+    const combined = Math.max(holdProgressRef.current, swipeProgressRef.current);
+    gestureProgress.set(combined);
 
-    const bucket = Math.floor(nextProgress * 6);
+    const bucket = Math.floor(combined * 6);
     if (bucket > lastTickBucket.current && bucket >= 1 && bucket <= 5) {
       lastTickBucket.current = bucket;
-      haptics.sealHoldStep(nextProgress);
-      soundEngine.playSealProgressTick(nextProgress);
+      haptics.sealHoldStep(combined);
+      soundEngine.playSealProgressTick(combined);
     }
 
-    if (nextProgress >= 1) {
+    if (combined >= 1) {
       activePointerId.current = null;
       triggerOpen();
       return;
@@ -274,12 +323,19 @@ export function InvitationModal({
   const handleEnvelopePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (openedTriggered.current || activePointerId.current !== null) return;
     soundEngine.unlockFromUserGesture();
+    progressDecayAnimRef.current?.stop();
+    pullDecayAnimRef.current?.stop();
+
+    const now = performance.now();
     activePointerId.current = e.pointerId;
     startY.current = e.clientY;
-    holdStart.current = performance.now();
-    isSwiping.current = false;
+    lastMoveYRef.current = e.clientY;
+    lastMoveTimeRef.current = now;
+    velocityYRef.current = 0;
+    holdStart.current = now;
+    holdProgressRef.current = 0;
+    swipeProgressRef.current = 0;
     lastTickBucket.current = -1;
-    lastSwipeBucket.current = 0;
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -290,6 +346,7 @@ export function InvitationModal({
     const target = e.target as HTMLElement;
     if (target.closest("[data-wax-seal]")) {
       haptics.tick(12);
+      isPressingRef.current = true;
       setIsPressing(true);
       rafId.current = requestAnimationFrame(stepHold);
     } else {
@@ -298,7 +355,7 @@ export function InvitationModal({
   };
 
   const handleEnvelopePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (envelopeRef.current && !openedTriggered.current) {
+    if (e.pointerType === "mouse" && envelopeRef.current && !openedTriggered.current) {
       const rect = envelopeRef.current.getBoundingClientRect();
       const nx = (e.clientX - rect.left) / rect.width - 0.5;
       const ny = (e.clientY - rect.top) / rect.height - 0.5;
@@ -307,33 +364,67 @@ export function InvitationModal({
     }
 
     if (e.pointerId !== activePointerId.current || openedTriggered.current) return;
-    const dy = startY.current - e.clientY;
-    if (dy > 10) {
-      isSwiping.current = true;
-      setIsPressing(false);
-      const p = Math.min(1, dy / 68);
-      gestureProgress.set(p);
-      dragFlapMV.set(p * 38);
 
-      const swipeBucket = Math.min(5, Math.floor(p * 6));
-      if (swipeBucket > lastSwipeBucket.current && p < 0.98) {
-        lastSwipeBucket.current = swipeBucket;
-        haptics.envelopeSlideStep(p);
-        soundEngine.playSealProgressTick(p * 0.85);
-      } else if (swipeBucket < lastSwipeBucket.current) {
-        lastSwipeBucket.current = swipeBucket;
+    const now = performance.now();
+    const dtMs = Math.max(1, now - lastMoveTimeRef.current);
+    const instVelY = (e.clientY - lastMoveYRef.current) / dtMs;
+    velocityYRef.current = velocityYRef.current * 0.55 + instVelY * 0.45;
+    lastMoveYRef.current = e.clientY;
+    lastMoveTimeRef.current = now;
+
+    const dy = startY.current - e.clientY;
+    if (dy < -28) {
+      cancelInteraction();
+      return;
+    }
+
+    if (dy > 4) {
+      if (!isPressingRef.current) {
+        isPressingRef.current = true;
+        setIsPressing(true);
       }
 
-      if (dy >= 68) {
+      const sp = Math.min(1, (dy - 4) / 62);
+      swipeProgressRef.current = sp;
+      pullY.set(-16 * Math.pow(sp, 0.85));
+
+      const combined = Math.max(holdProgressRef.current, sp);
+      gestureProgress.set(combined);
+
+      const bucket = Math.floor(combined * 6);
+      if (bucket > lastTickBucket.current && bucket >= 1 && bucket <= 5 && combined < 0.98) {
+        lastTickBucket.current = bucket;
+        haptics.sealHoldStep(combined);
+        soundEngine.playSealProgressTick(combined);
+      }
+
+      if (combined >= 1) {
         activePointerId.current = null;
         if (rafId.current) cancelAnimationFrame(rafId.current);
+        rafId.current = null;
         triggerOpen();
       }
     }
   };
 
+  const handleEnvelopePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerId !== activePointerId.current) return;
+    if (!openedTriggered.current) {
+      const dy = startY.current - e.clientY;
+      const isUpwardFlick = dy >= 26 && velocityYRef.current < -0.3;
+      if (isUpwardFlick || swipeProgressRef.current >= 0.72) {
+        if (rafId.current) cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+        activePointerId.current = null;
+        triggerOpen();
+        return;
+      }
+    }
+    cancelInteraction();
+  };
+
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isReading || !cardRef.current) return;
+    if (e.pointerType !== "mouse" || !isReading || !cardRef.current) return;
     const rect = cardRef.current.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
@@ -376,7 +467,7 @@ export function InvitationModal({
 
   return (
     <motion.div
-      className="fixed inset-0 z-40 flex items-center justify-center px-4 py-5 bg-[radial-gradient(circle_at_center,rgba(4,12,9,0.26)_0%,rgba(3,9,7,0.74)_100%)] overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center px-3.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))] bg-[radial-gradient(circle_at_center,rgba(4,12,9,0.26)_0%,rgba(3,9,7,0.74)_100%)] overflow-y-auto"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -403,7 +494,7 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
-            y: envY,
+            y: envYCombined,
             scale: envScale,
             opacity: envOpacity,
             rotateX,
@@ -435,10 +526,10 @@ export function InvitationModal({
       {/* ====================================================================
           L'UNICO VERO BIGLIETTO (z-20 -> z-45) — Montato una sola volta!
           ==================================================================== */}
-      <div
-        className="relative w-full max-w-[440px] flex flex-col items-center gap-4 my-auto"
+      <motion.div
+        className="relative w-full max-w-[440px] flex flex-col items-center gap-3 sm:gap-4 my-auto"
         style={{
-          zIndex: cardAboveEnvelope ? 45 : 20,
+          zIndex: cardZ,
           pointerEvents: isReading ? "auto" : "none",
         }}
       >
@@ -447,7 +538,7 @@ export function InvitationModal({
           onPointerMove={handleCardPointerMove}
           onPointerLeave={handlePointerLeave}
           style={{
-            y: cardY,
+            y: cardYCombined,
             scale: cardScale,
             clipPath: isReading ? undefined : cardClip,
             willChange: "transform",
@@ -461,35 +552,44 @@ export function InvitationModal({
             <motion.article
               aria-label={`Biglietto di auguri per ${card.nome}`}
               animate={{ rotateY: isFlipped ? 180 : 0 }}
-              transition={{ type: "spring", stiffness: 120, damping: 18 }}
+              transition={{ type: "spring", stiffness: 135, damping: 20, mass: 0.9 }}
               className="relative w-full preserve-3d"
             >
               {/* FRONTE */}
-              <div className="relative w-full min-h-[min(68dvh,548px)] rounded-[6px] cotton-paper text-[#241d18] p-3.5 backface-hidden flex overflow-hidden">
+              <div
+                className={`relative w-full min-h-[min(60dvh,500px)] sm:min-h-[min(68dvh,548px)] rounded-[6px] cotton-paper text-[#241d18] p-3 sm:p-3.5 backface-hidden flex overflow-hidden ${
+                  isFlipped ? "pointer-events-none" : "pointer-events-auto"
+                }`}
+              >
                 <motion.div
                   aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none z-1 mix-blend-multiply"
-                  style={{ background: cardSheenGradient }}
+                  className="absolute -inset-24 pointer-events-none z-1"
+                  style={{
+                    x: sheenOffsetX,
+                    y: sheenOffsetY,
+                    background:
+                      "radial-gradient(circle, rgba(255,244,214,0.34) 0%, rgba(201,164,92,0.08) 42%, transparent 70%)",
+                  }}
                 />
 
-                <div className="relative z-2 w-full border border-[#c9a45c]/65 px-5 sm:px-7 pt-6 pb-11 flex flex-col items-center text-center">
+                <div className="relative z-2 w-full border border-[#c9a45c]/65 px-4 sm:px-7 pt-5 sm:pt-6 pb-10 sm:pb-11 flex flex-col items-center text-center">
                   <div className="absolute inset-[5px] border border-[#c9a45c]/28 pointer-events-none" />
 
-                  <div className="w-7 h-7 text-[#967231] mb-2.5 opacity-90">
+                  <div className="w-7 h-7 text-[#967231] mb-2 opacity-90">
                     <OrnamentIcon symbol={card.simbolo} className="w-full h-full" />
                   </div>
 
-                  <p className="font-sans-luxury text-[10px] tracking-[0.24em] uppercase text-[#7a6b5d] mb-3.5">
+                  <p className="font-sans-luxury text-[10px] tracking-[0.24em] uppercase text-[#7a6b5d] mb-3">
                     {dateLabel}
                   </p>
 
-                  <h2 className="font-serif-luxury italic font-medium text-[clamp(1.45rem,4.6vw,1.8rem)] text-[#241d18] mb-3.5">
+                  <h2 className="font-serif-luxury italic font-medium text-[clamp(1.42rem,4.6vw,1.8rem)] text-[#241d18] mb-3">
                     {card.saluto || `Per ${card.nome},`}
                   </h2>
 
                   <motion.div
                     style={{ opacity: bodyOpacity }}
-                    className="w-full max-w-[34ch] text-left text-[clamp(1.02rem,3.3vw,1.14rem)] leading-[1.62] text-[#4e4238] space-y-3 mb-5"
+                    className="w-full max-w-[34ch] text-left text-[clamp(0.98rem,3.3vw,1.14rem)] leading-[1.58] sm:leading-[1.62] text-[#4e4238] space-y-2.5 sm:space-y-3 mb-4 sm:mb-5"
                   >
                     {paragraphs.map((p, idx) => (
                       <p key={idx} className={idx === 0 ? "drop-cap-letter" : ""}>
@@ -512,7 +612,7 @@ export function InvitationModal({
                       }
                       transition={{ duration: 1.15, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <span className="inline-block font-script-luxury text-[clamp(1.8rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2 py-1">
+                      <span className="inline-block font-script-luxury text-[clamp(1.75rem,5.5vw,2.2rem)] text-[#241d18] leading-tight px-2 py-1">
                         {signature}
                       </span>
                     </motion.div>
@@ -535,7 +635,7 @@ export function InvitationModal({
                       type="button"
                       style={{ opacity: actionsOpacity }}
                       onClick={handleToggleFlip}
-                      className="absolute bottom-3 right-3.5 inline-flex items-center gap-1.5 px-2 py-1 font-sans-luxury text-[10px] tracking-[0.14em] uppercase text-[#967231] opacity-85 hover:opacity-100 transition-opacity cursor-pointer"
+                      className="absolute bottom-2.5 right-3 inline-flex items-center gap-1.5 px-2 py-1 font-sans-luxury text-[10px] tracking-[0.14em] uppercase text-[#967231] opacity-85 hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       <span>Gira per il P.S.</span>
                       <span aria-hidden="true">↻</span>
@@ -546,14 +646,23 @@ export function InvitationModal({
 
               {/* RETRO (P.S.) */}
               {hasPs && (
-                <div className="absolute inset-0 rounded-[6px] cotton-paper text-[#241d18] p-3.5 backface-hidden-back flex overflow-hidden">
+                <div
+                  className={`absolute inset-0 rounded-[6px] cotton-paper text-[#241d18] p-3 sm:p-3.5 backface-hidden-back flex overflow-hidden ${
+                    isFlipped ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
+                >
                   <motion.div
                     aria-hidden="true"
-                    className="absolute inset-0 pointer-events-none z-1 mix-blend-multiply"
-                    style={{ background: cardSheenGradient }}
+                    className="absolute -inset-24 pointer-events-none z-1"
+                    style={{
+                      x: sheenOffsetX,
+                      y: sheenOffsetY,
+                      background:
+                        "radial-gradient(circle, rgba(255,244,214,0.34) 0%, rgba(201,164,92,0.08) 42%, transparent 70%)",
+                    }}
                   />
 
-                  <div className="relative z-2 w-full border border-[#c9a45c]/65 px-6 py-8 flex flex-col items-center justify-center text-center">
+                  <div className="relative z-2 w-full border border-[#c9a45c]/65 px-5 sm:px-6 py-7 sm:py-8 flex flex-col items-center justify-center text-center">
                     <div className="absolute inset-[5px] border border-[#c9a45c]/28 pointer-events-none" />
 
                     <div className="w-6 h-6 text-[#967231] mb-2 opacity-90">
@@ -561,7 +670,7 @@ export function InvitationModal({
                     </div>
 
                     <p className="font-serif-luxury italic text-[1.75rem] text-[#967231] my-2">P.S.</p>
-                    <p className="max-w-[28ch] font-serif-luxury italic text-[clamp(1.12rem,3.6vw,1.28rem)] leading-[1.58] text-[#241d18] mb-6">
+                    <p className="max-w-[28ch] font-serif-luxury italic text-[clamp(1.08rem,3.6vw,1.28rem)] leading-[1.58] text-[#241d18] mb-6">
                       {card.ps}
                     </p>
                     <p className="font-sans-luxury text-[10px] tracking-[0.22em] uppercase text-[#7a6b5d]">
@@ -571,7 +680,7 @@ export function InvitationModal({
                     <button
                       type="button"
                       onClick={handleToggleFlip}
-                      className="absolute bottom-3 right-3.5 inline-flex items-center gap-1.5 px-2 py-1 font-sans-luxury text-[10px] tracking-[0.14em] uppercase text-[#967231] opacity-85 hover:opacity-100 transition-opacity cursor-pointer"
+                      className="absolute bottom-2.5 right-3 inline-flex items-center gap-1.5 px-2 py-1 font-sans-luxury text-[10px] tracking-[0.14em] uppercase text-[#967231] opacity-85 hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       <span aria-hidden="true">↺</span>
                       <span>Torna al fronte</span>
@@ -585,13 +694,13 @@ export function InvitationModal({
 
         {/* Barra azioni sotto al biglietto (sempre presente nel layout, opacity da openT) */}
         <motion.div
-          style={{ opacity: actionsOpacity }}
-          className="w-full flex flex-wrap items-center justify-center gap-2.5 h-[42px]"
+          style={{ opacity: actionsOpacity, pointerEvents: isReading ? "auto" : "none" }}
+          className="w-full flex flex-wrap items-center justify-center gap-2 sm:gap-2.5"
         >
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#0b1d17]/80 border border-[#c9a45c]/35 text-[#f4ebd8] font-sans-luxury text-[11.5px] tracking-[0.12em] uppercase hover:border-[#f0d797]/75 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-full bg-[#0b1d17]/80 border border-[#c9a45c]/35 text-[#f4ebd8] font-sans-luxury text-[10.5px] sm:text-[11.5px] tracking-[0.1em] sm:tracking-[0.12em] uppercase hover:border-[#f0d797]/75 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Torna all'albero</span>
@@ -601,7 +710,7 @@ export function InvitationModal({
             <button
               type="button"
               onClick={handleToggleFlip}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#0b1d17]/80 border border-[#c9a45c]/35 text-[#f4ebd8] font-sans-luxury text-[11.5px] tracking-[0.12em] uppercase hover:border-[#f0d797]/75 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-full bg-[#0b1d17]/80 border border-[#c9a45c]/35 text-[#f4ebd8] font-sans-luxury text-[10.5px] sm:text-[11.5px] tracking-[0.1em] sm:tracking-[0.12em] uppercase hover:border-[#f0d797]/75 transition-colors cursor-pointer"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>{isFlipped ? "Fronte" : "Gira biglietto"}</span>
@@ -612,13 +721,13 @@ export function InvitationModal({
             type="button"
             onClick={handleSave}
             disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-gradient-to-br from-[#e2c27c] to-[#bf9445] text-[#1c1510] font-sans-luxury font-medium text-[11.5px] tracking-[0.12em] uppercase shadow-[0_8px_22px_rgba(201,164,92,0.3)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-br from-[#e2c27c] to-[#bf9445] text-[#1c1510] font-sans-luxury font-medium text-[10.5px] sm:text-[11.5px] tracking-[0.1em] sm:tracking-[0.12em] uppercase shadow-[0_8px_22px_rgba(201,164,92,0.3)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{isSaving ? "Preparo..." : "Salva ricordo"}</span>
           </button>
         </motion.div>
-      </div>
+      </motion.div>
 
       {/* ====================================================================
           LIVELLO TASCA FRONTALE A V (z-30) + SIGILLO + INTERAZIONE TATTILE
@@ -628,15 +737,13 @@ export function InvitationModal({
           ref={envelopeRef}
           onPointerDown={handleEnvelopePointerDown}
           onPointerMove={handleEnvelopePointerMove}
-          onPointerUp={(e) => {
-            if (e.pointerId === activePointerId.current) cancelInteraction();
-          }}
+          onPointerUp={handleEnvelopePointerUp}
           onPointerCancel={(e) => {
             if (e.pointerId === activePointerId.current) cancelInteraction();
           }}
           onPointerLeave={handlePointerLeave}
           style={{
-            y: envY,
+            y: envYCombined,
             scale: envScale,
             opacity: envOpacity,
             rotateX,
@@ -677,7 +784,15 @@ export function InvitationModal({
               }}
             />
             <div className="absolute inset-[6px] border-b border-x border-[#c9a45c]/30 rounded-b-[4px]" />
-            <motion.div className="absolute inset-0 opacity-40" style={{ background: envSheenGradient }} />
+            <motion.div
+              className="absolute -inset-24 opacity-60 pointer-events-none"
+              style={{
+                x: sheenOffsetX,
+                y: sheenOffsetY,
+                background:
+                  "radial-gradient(circle, rgba(255,244,214,0.34) 0%, rgba(201,164,92,0.08) 42%, transparent 70%)",
+              }}
+            />
 
             <div className="absolute bottom-[9%] inset-x-0 px-6 text-center flex flex-col items-center gap-0.5 z-10">
               <span className="font-sans-luxury text-[9.5px] tracking-[0.28em] uppercase text-[#7a6b5d]">
@@ -705,12 +820,12 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
-            y: envY,
+            y: envYCombined,
             scale: envScale,
             opacity: envOpacity,
             rotateX,
             rotateY,
-            zIndex: flapBehind ? 15 : 35,
+            zIndex: flapZ,
             willChange: "transform, opacity",
           }}
           className={envelopeBoxClass}
@@ -721,7 +836,6 @@ export function InvitationModal({
                 rotateX: flapRotateX,
                 transformOrigin: "top center",
                 transformStyle: "preserve-3d",
-                filter: "drop-shadow(0 5px 10px rgba(0,0,0,0.16))",
               }}
               className="relative w-full h-full"
             >
@@ -759,7 +873,7 @@ export function InvitationModal({
       {!isReading && (
         <motion.div
           style={{
-            y: envY,
+            y: envYCombined,
             scale: envScale,
             opacity: envOpacity,
             rotateX,
@@ -774,9 +888,7 @@ export function InvitationModal({
             aria-label="Tieni premuto o scorri verso l'alto per aprire il sigillo"
             onPointerDown={handleEnvelopePointerDown}
             onPointerMove={handleEnvelopePointerMove}
-            onPointerUp={(e) => {
-              if (e.pointerId === activePointerId.current) cancelInteraction();
-            }}
+            onPointerUp={handleEnvelopePointerUp}
             onPointerCancel={(e) => {
               if (e.pointerId === activePointerId.current) cancelInteraction();
             }}
@@ -799,14 +911,22 @@ export function InvitationModal({
                 cy="50"
                 r="44"
                 fill="none"
+                stroke="rgba(240,215,151,0.28)"
+                strokeWidth="6"
+                strokeLinecap="round"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                style={{ strokeDashoffset: ringDashOffset }}
+              />
+              <motion.circle
+                cx="50"
+                cy="50"
+                r="44"
+                fill="none"
                 stroke="#f0d797"
                 strokeWidth="2.6"
                 strokeLinecap="round"
                 strokeDasharray={RING_CIRCUMFERENCE}
-                style={{
-                  strokeDashoffset: ringDashOffset,
-                  filter: "drop-shadow(0 0 6px rgba(240,215,151,0.85))",
-                }}
+                style={{ strokeDashoffset: ringDashOffset }}
               />
             </svg>
 

@@ -1,6 +1,7 @@
 import {
   Component,
   type ErrorInfo,
+  memo,
   type MutableRefObject,
   type ReactNode,
   useEffect,
@@ -786,25 +787,40 @@ function TreeBaseCollar() {
   );
 }
 
-function GiftContactShadow({
-  x,
-  z,
-  radiusX,
-  radiusZ,
-  rotationY = 0,
+function GiftContactShadows({
+  shadows,
   map,
 }: {
-  x: number;
-  z: number;
-  radiusX: number;
-  radiusZ: number;
-  rotationY?: number;
+  shadows: Array<{ x: number; z: number; radiusX: number; radiusZ: number; rotationY?: number }>;
   map: THREE.CanvasTexture;
 }) {
-  const y = getSkirtSurfaceYAtXZ(x, z) + 0.0025;
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+
+  useLayoutEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const euler = new THREE.Euler();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+
+    for (let i = 0; i < shadows.length; i++) {
+      const s = shadows[i];
+      const y = getSkirtSurfaceYAtXZ(s.x, s.z) + 0.0025;
+      pos.set(s.x, y, s.z);
+      euler.set(-Math.PI / 2, 0, s.rotationY ?? 0, "XYZ");
+      quat.setFromEuler(euler);
+      scale.set(s.radiusX * 2.5, s.radiusZ * 2.5, 1);
+      m.compose(pos, quat, scale);
+      mesh.setMatrixAt(i, m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [shadows]);
+
   return (
-    <mesh position={[x, y, z]} rotation={[-Math.PI / 2, 0, rotationY]}>
-      <planeGeometry args={[radiusX * 2.5, radiusZ * 2.5]} />
+    <instancedMesh ref={meshRef} args={[undefined, undefined, shadows.length]}>
+      <planeGeometry args={[1, 1]} />
       <meshBasicMaterial
         map={map}
         transparent
@@ -813,7 +829,7 @@ function GiftContactShadow({
         polygonOffset
         polygonOffsetFactor={-1}
       />
-    </mesh>
+    </instancedMesh>
   );
 }
 
@@ -1116,6 +1132,29 @@ function TreeTrunkAndGifts({
 
   const skirtTextures = useMemo(() => createLuxuryTreeSkirtTextures(), []);
 
+  const giftShadows = useMemo(
+    () => [
+      { x: 0.46, z: 0.96, radiusX: 0.14, radiusZ: 0.14, rotationY: -0.24 },
+      { x: 0.14, z: 1.25, radiusX: 0.21, radiusZ: 0.21 },
+      { x: 0.88, z: 0.86, radiusX: 0.26, radiusZ: 0.21, rotationY: -0.36 },
+      { x: 0.58, z: 1.38, radiusX: 0.23, radiusZ: 0.17, rotationY: 0.28 },
+      { x: -0.38, z: 1.16, radiusX: 0.2, radiusZ: 0.2, rotationY: 0.28 },
+      { x: -0.9, z: 0.86, radiusX: 0.24, radiusZ: 0.21, rotationY: 0.44 },
+      { x: -0.52, z: 0.72, radiusX: 0.13, radiusZ: 0.13, rotationY: 0.32 },
+      { x: -1.24, z: 0.1, radiusX: 0.2, radiusZ: 0.21, rotationY: 0.26 },
+      { x: -1.12, z: -0.46, radiusX: 0.2, radiusZ: 0.2 },
+      { x: -1.48, z: -0.22, radiusX: 0.12, radiusZ: 0.22, rotationY: 0.18 },
+      { x: -0.74, z: -0.92, radiusX: 0.22, radiusZ: 0.19, rotationY: -0.52 },
+      { x: -0.32, z: -0.94, radiusX: 0.13, radiusZ: 0.13, rotationY: 0.18 },
+      { x: 0.16, z: -1.26, radiusX: 0.26, radiusZ: 0.21, rotationY: 2.75 },
+      { x: 0.74, z: -0.96, radiusX: 0.22, radiusZ: 0.22, rotationY: 0.5 },
+      { x: 0.58, z: -1.38, radiusX: 0.21, radiusZ: 0.16, rotationY: -0.42 },
+      { x: 1.26, z: 0.08, radiusX: 0.19, radiusZ: 0.19, rotationY: -0.68 },
+      { x: 1.08, z: -0.44, radiusX: 0.19, radiusZ: 0.19 },
+    ],
+    []
+  );
+
   useFrame(() => {
     const st = ignitionStateRef.current;
     const eff = getEffectiveSpiral(st);
@@ -1138,10 +1177,12 @@ function TreeTrunkAndGifts({
         <LuxuryTreeSkirt textures={skirtTextures} />
         <TreeBaseCollar />
 
+        {/* 17 ombre di contatto in 1 solo draw call */}
+        <GiftContactShadows shadows={giftShadows} map={skirtTextures.shadowMap} />
+
         {/* === 17 Pacchi Boutique distribuiti a 360° (6 cluster editoriali) === */}
 
         {/* Cluster Front-Destra */}
-        <GiftContactShadow x={0.46} z={0.96} radiusX={0.14} radiusZ={0.14} rotationY={-0.24} map={skirtTextures.shadowMap} />
         <TallTowerGiftBox
           position={[0.46, yAt(0.46, 0.96), 0.96]}
           rotationY={-0.24}
@@ -1150,7 +1191,6 @@ function TreeTrunkAndGifts({
           boxColor="#f3e8d4"
           ribbonColor="#9e2230"
         />
-        <GiftContactShadow x={0.14} z={1.25} radiusX={0.21} radiusZ={0.21} map={skirtTextures.shadowMap} />
         <CylinderHatBox
           position={[0.14, yAt(0.14, 1.25), 1.25]}
           radius={0.2}
@@ -1158,7 +1198,6 @@ function TreeTrunkAndGifts({
           boxColor="#c79d4c"
           ribbonColor="#164f37"
         />
-        <GiftContactShadow x={0.88} z={0.86} radiusX={0.26} radiusZ={0.21} rotationY={-0.36} map={skirtTextures.shadowMap} />
         <StackedGiftPair
           position={[0.88, yAt(0.88, 0.86), 0.86]}
           rotationY={-0.36}
@@ -1166,7 +1205,6 @@ function TreeTrunkAndGifts({
           topColor="#382218"
           ribbonColor="#e6c373"
         />
-        <GiftContactShadow x={0.58} z={1.38} radiusX={0.23} radiusZ={0.17} rotationY={0.28} map={skirtTextures.shadowMap} />
         <BoutiqueEnvelopeBox
           position={[0.58, yAt(0.58, 1.38), 1.38]}
           rotationY={0.28}
@@ -1176,7 +1214,6 @@ function TreeTrunkAndGifts({
         />
 
         {/* Cluster Front-Sinistra */}
-        <GiftContactShadow x={-0.38} z={1.16} radiusX={0.2} radiusZ={0.2} rotationY={0.28} map={skirtTextures.shadowMap} />
         <OctagonalGiftBox
           position={[-0.38, yAt(-0.38, 1.16), 1.16]}
           rotationY={0.28}
@@ -1185,7 +1222,6 @@ function TreeTrunkAndGifts({
           boxColor="#522040"
           ribbonColor="#ebc49f"
         />
-        <GiftContactShadow x={-0.9} z={0.86} radiusX={0.24} radiusZ={0.21} rotationY={0.44} map={skirtTextures.shadowMap} />
         <SteppedGiftBox
           position={[-0.9, yAt(-0.9, 0.86), 0.86]}
           rotationY={0.44}
@@ -1193,7 +1229,6 @@ function TreeTrunkAndGifts({
           boxColor="#8c1d2b"
           ribbonColor="#faf0da"
         />
-        <GiftContactShadow x={-0.52} z={0.72} radiusX={0.13} radiusZ={0.13} rotationY={0.32} map={skirtTextures.shadowMap} />
         <TallTowerGiftBox
           position={[-0.52, yAt(-0.52, 0.72), 0.72]}
           rotationY={0.32}
@@ -1204,7 +1239,6 @@ function TreeTrunkAndGifts({
         />
 
         {/* Cluster Fianco Ovest (Sinistra) */}
-        <GiftContactShadow x={-1.24} z={0.1} radiusX={0.2} radiusZ={0.21} rotationY={0.26} map={skirtTextures.shadowMap} />
         <SteppedGiftBox
           position={[-1.24, yAt(-1.24, 0.1), 0.1]}
           rotationY={0.26}
@@ -1212,7 +1246,6 @@ function TreeTrunkAndGifts({
           boxColor="#9c5834"
           ribbonColor="#faf0dc"
         />
-        <GiftContactShadow x={-1.12} z={-0.46} radiusX={0.2} radiusZ={0.2} map={skirtTextures.shadowMap} />
         <CylinderHatBox
           position={[-1.12, yAt(-1.12, -0.46), -0.46]}
           radius={0.19}
@@ -1220,7 +1253,6 @@ function TreeTrunkAndGifts({
           boxColor="#1b3159"
           ribbonColor="#f2dfb3"
         />
-        <GiftContactShadow x={-1.48} z={-0.22} radiusX={0.12} radiusZ={0.22} rotationY={0.18} map={skirtTextures.shadowMap} />
         <CylindricalBolsterGift
           position={[-1.48, yAt(-1.48, -0.22), -0.22]}
           rotationY={0.18}
@@ -1231,7 +1263,6 @@ function TreeTrunkAndGifts({
         />
 
         {/* Cluster Retro-Sinistra */}
-        <GiftContactShadow x={-0.74} z={-0.92} radiusX={0.22} radiusZ={0.19} rotationY={-0.52} map={skirtTextures.shadowMap} />
         <SteppedGiftBox
           position={[-0.74, yAt(-0.74, -0.92), -0.92]}
           rotationY={-0.52}
@@ -1239,7 +1270,6 @@ function TreeTrunkAndGifts({
           boxColor="#f3e8d4"
           ribbonColor="#8c1d2b"
         />
-        <GiftContactShadow x={-0.32} z={-0.94} radiusX={0.13} radiusZ={0.13} rotationY={0.18} map={skirtTextures.shadowMap} />
         <TallTowerGiftBox
           position={[-0.32, yAt(-0.32, -0.94), -0.94]}
           rotationY={0.18}
@@ -1250,7 +1280,6 @@ function TreeTrunkAndGifts({
         />
 
         {/* Cluster Retro / Nord-Est */}
-        <GiftContactShadow x={0.16} z={-1.26} radiusX={0.26} radiusZ={0.21} rotationY={2.75} map={skirtTextures.shadowMap} />
         <StackedGiftPair
           position={[0.16, yAt(0.16, -1.26), -1.26]}
           rotationY={2.75}
@@ -1258,7 +1287,6 @@ function TreeTrunkAndGifts({
           topColor="#f5ebd6"
           ribbonColor="#e5c170"
         />
-        <GiftContactShadow x={0.74} z={-0.96} radiusX={0.22} radiusZ={0.22} rotationY={0.5} map={skirtTextures.shadowMap} />
         <OctagonalGiftBox
           position={[0.74, yAt(0.74, -0.96), -0.96]}
           rotationY={0.5}
@@ -1267,7 +1295,6 @@ function TreeTrunkAndGifts({
           boxColor="#557564"
           ribbonColor="#f0d592"
         />
-        <GiftContactShadow x={0.58} z={-1.38} radiusX={0.21} radiusZ={0.16} rotationY={-0.42} map={skirtTextures.shadowMap} />
         <BoutiqueEnvelopeBox
           position={[0.58, yAt(0.58, -1.38), -1.38]}
           rotationY={-0.42}
@@ -1277,7 +1304,6 @@ function TreeTrunkAndGifts({
         />
 
         {/* Cluster Fianco Est (Destra) */}
-        <GiftContactShadow x={1.26} z={0.08} radiusX={0.19} radiusZ={0.19} rotationY={-0.68} map={skirtTextures.shadowMap} />
         <SteppedGiftBox
           position={[1.26, yAt(1.26, 0.08), 0.08]}
           rotationY={-0.68}
@@ -1285,7 +1311,6 @@ function TreeTrunkAndGifts({
           boxColor="#164f37"
           ribbonColor="#e2c27a"
         />
-        <GiftContactShadow x={1.08} z={-0.44} radiusX={0.19} radiusZ={0.19} map={skirtTextures.shadowMap} />
         <CylinderHatBox
           position={[1.08, yAt(1.08, -0.44), -0.44]}
           radius={0.175}
@@ -2408,35 +2433,38 @@ function ApexClimaxBurst({
   });
 
   return (
-    <group ref={groupRef} visible={true}>
-      <mesh ref={starburstRef} position={[0, STAR_CENTER_Y, 0]}>
-        <planeGeometry args={[4.6, 4.6]} />
-        <shaderMaterial
-          ref={starburstMatRef}
-          vertexShader={CLIMAX_STARBURST_VERTEX}
-          fragmentShader={CLIMAX_STARBURST_FRAGMENT}
-          uniforms={starburstUniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-        />
-      </mesh>
+    <>
+      <group ref={groupRef} visible={true}>
+        <mesh ref={starburstRef} position={[0, STAR_CENTER_Y, 0]}>
+          <planeGeometry args={[4.6, 4.6]} />
+          <shaderMaterial
+            ref={starburstMatRef}
+            vertexShader={CLIMAX_STARBURST_VERTEX}
+            fragmentShader={CLIMAX_STARBURST_FRAGMENT}
+            uniforms={starburstUniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
 
-      {/* Anello aureo discendente lungo la silhouette conica dell'albero */}
-      <mesh ref={descendingHaloRef} position={[0, STAR_CENTER_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[2.0, 2.0]} />
-        <shaderMaterial
-          ref={haloMatRef}
-          vertexShader={CLIMAX_STARBURST_VERTEX}
-          fragmentShader={CLIMAX_HALO_FRAGMENT}
-          uniforms={haloUniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+        {/* Anello aureo discendente lungo la silhouette conica dell'albero */}
+        <mesh ref={descendingHaloRef} position={[0, STAR_CENTER_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[2.0, 2.0]} />
+          <shaderMaterial
+            ref={haloMatRef}
+            vertexShader={CLIMAX_STARBURST_VERTEX}
+            fragmentShader={CLIMAX_HALO_FRAGMENT}
+            uniforms={haloUniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
 
+      {/* Luce sempre montata (intensity = 0 quando inattiva) per evitare ricompilazioni shader PBR */}
       <pointLight
         ref={flashLightRef}
         position={[0, STAR_CENTER_Y, 0]}
@@ -2445,7 +2473,7 @@ function ApexClimaxBurst({
         distance={12}
         decay={1.8}
       />
-    </group>
+    </>
   );
 }
 
@@ -2773,75 +2801,130 @@ const SEAL_JEWEL_COLORS: Record<
   },
 };
 
-function SupportingBranch({ hookPosition }: { hookPosition: [number, number, number] }) {
-  const [hx, hy, hz] = hookPosition;
+function InstancedSupportingBranches({ placements }: { placements: OrnamentPlacement[] }) {
+  const branchesRef = useRef<THREE.InstancedMesh>(null);
+  const needlesRef = useRef<THREE.InstancedMesh>(null);
 
-  const { branchTransform, needleMatrices } = useMemo(() => {
-    const len = 0.54;
-    const radialAngle = Math.atan2(hz, hx);
-    const cosA = Math.cos(radialAngle);
-    const sinA = Math.sin(radialAngle);
-
-    const end = new THREE.Vector3(hx, hy, hz);
-    const start = new THREE.Vector3(hx - cosA * len, hy + 0.08, hz - sinA * len);
-    const mid = start.clone().add(end).multiplyScalar(0.5);
-
-    const dir = end.clone().sub(start).normalize();
+  const { branchMatrices, needleMatrices, needleColors } = useMemo(() => {
+    const bMats: THREE.Matrix4[] = [];
+    const nMats: THREE.Matrix4[] = [];
+    const nCols: THREE.Color[] = [];
     const up = new THREE.Vector3(0, 1, 0);
-    const branchQuat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+    const len = 0.54;
+    const cEven = new THREE.Color("#1f5e3d");
+    const cOdd = new THREE.Color("#28704a");
 
-    const needles: THREE.Matrix4[] = [];
     const nPos = new THREE.Vector3();
     const nDir = new THREE.Vector3();
     const nQuat = new THREE.Quaternion();
     const nScale = new THREE.Vector3();
+    const bScale = new THREE.Vector3(1, len, 1);
     const m = new THREE.Matrix4();
 
-    for (let i = 0; i < 8; i++) {
-      const f = 0.18 + (i / 7) * 0.72;
-      const basePt = start.clone().lerp(end, f);
-      const side = i % 2 === 0 ? 1 : -1;
-      nPos.copy(basePt);
-      nDir
-        .set(
-          dir.x + side * -sinA * 0.55,
-          dir.y + (i % 3 === 0 ? 0.35 : -0.1),
-          dir.z + side * cosA * 0.55
-        )
-        .normalize();
-      nQuat.setFromUnitVectors(up, nDir);
-      const sc = 0.55 + (1 - f) * 0.2;
-      nScale.set(sc, sc * 1.1, sc);
-      m.compose(nPos, nQuat, nScale);
-      needles.push(m.clone());
+    placements.forEach((pl) => {
+      const [hx, hy, hz] = pl.hookPosition;
+      const radialAngle = Math.atan2(hz, hx);
+      const cosA = Math.cos(radialAngle);
+      const sinA = Math.sin(radialAngle);
+
+      const end = new THREE.Vector3(hx, hy, hz);
+      const start = new THREE.Vector3(hx - cosA * len, hy + 0.08, hz - sinA * len);
+      const mid = start.clone().add(end).multiplyScalar(0.5);
+      const dir = end.clone().sub(start).normalize();
+      const branchQuat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+      m.compose(mid, branchQuat, bScale);
+      bMats.push(m.clone());
+
+      for (let i = 0; i < 8; i++) {
+        const f = 0.18 + (i / 7) * 0.72;
+        nPos.copy(start).lerp(end, f);
+        const side = i % 2 === 0 ? 1 : -1;
+        nDir
+          .set(
+            dir.x + side * -sinA * 0.55,
+            dir.y + (i % 3 === 0 ? 0.35 : -0.1),
+            dir.z + side * cosA * 0.55
+          )
+          .normalize();
+        nQuat.setFromUnitVectors(up, nDir);
+        const sc = 0.55 + (1 - f) * 0.2;
+        nScale.set(sc, sc * 1.1, sc);
+        m.compose(nPos, nQuat, nScale);
+        nMats.push(m.clone());
+        nCols.push(i % 2 === 0 ? cEven : cOdd);
+      }
+    });
+
+    return { branchMatrices: bMats, needleMatrices: nMats, needleColors: nCols };
+  }, [placements]);
+
+  useLayoutEffect(() => {
+    const bMesh = branchesRef.current;
+    if (bMesh) {
+      for (let i = 0; i < branchMatrices.length; i++) {
+        bMesh.setMatrixAt(i, branchMatrices[i]);
+      }
+      bMesh.instanceMatrix.needsUpdate = true;
     }
 
-    return {
-      branchTransform: { mid, branchQuat, len },
-      needleMatrices: needles,
-    };
-  }, [hx, hy, hz]);
+    const nMesh = needlesRef.current;
+    if (nMesh) {
+      for (let i = 0; i < needleMatrices.length; i++) {
+        nMesh.setMatrixAt(i, needleMatrices[i]);
+        nMesh.setColorAt(i, needleColors[i]);
+      }
+      nMesh.instanceMatrix.needsUpdate = true;
+      if (nMesh.instanceColor) nMesh.instanceColor.needsUpdate = true;
+    }
+  }, [branchMatrices, needleMatrices, needleColors]);
 
   return (
     <group>
-      <mesh position={branchTransform.mid} quaternion={branchTransform.branchQuat}>
-        <cylinderGeometry args={[0.012, 0.022, branchTransform.len, 8]} />
+      <instancedMesh ref={branchesRef} args={[undefined, undefined, Math.max(1, branchMatrices.length)]}>
+        <cylinderGeometry args={[0.012, 0.022, 1, 8]} />
         <meshStandardMaterial color="#4a2e1d" roughness={0.9} metalness={0.04} envMapIntensity={0.2} />
-      </mesh>
-
-      {needleMatrices.map((mat, idx) => (
-        <mesh key={idx} matrixAutoUpdate={false} matrix={mat}>
-          <coneGeometry args={[0.055, 0.22, 5]} />
-          <meshStandardMaterial
-            color={idx % 2 === 0 ? "#1f5e3d" : "#28704a"}
-            roughness={0.68}
-            metalness={0.05}
-            envMapIntensity={0.25}
-          />
-        </mesh>
-      ))}
+      </instancedMesh>
+      <instancedMesh ref={needlesRef} args={[undefined, undefined, Math.max(1, needleMatrices.length)]}>
+        <coneGeometry args={[0.055, 0.22, 5]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.68} metalness={0.05} envMapIntensity={0.25} />
+      </instancedMesh>
     </group>
   );
+}
+
+interface SharedBaubleGeometries {
+  sHookGeo: THREE.BufferGeometry;
+  hookRingGeo: THREE.BufferGeometry;
+  bowLoopGeo: THREE.BufferGeometry;
+  bowKnotGeo: THREE.BufferGeometry;
+  capGeo: THREE.BufferGeometry;
+  capRingGeo: THREE.BufferGeometry;
+  neckGeo: THREE.BufferGeometry;
+  sphereGeo: THREE.BufferGeometry;
+  equatorGeo: THREE.BufferGeometry;
+}
+
+function createSharedBaubleGeometries(): SharedBaubleGeometries {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.012, -0.022),
+    new THREE.Vector3(0, 0.026, 0),
+    new THREE.Vector3(0, 0.01, 0.022),
+    new THREE.Vector3(0, -0.025, 0.012),
+    new THREE.Vector3(0, -0.065, -0.01),
+    new THREE.Vector3(0, -0.105, 0.004),
+    new THREE.Vector3(0, -0.118, 0.018),
+  ]);
+  return {
+    sHookGeo: new THREE.TubeGeometry(curve, 24, 0.0055, 8, false),
+    hookRingGeo: new THREE.TorusGeometry(0.022, 0.0045, 8, 20),
+    bowLoopGeo: new THREE.TorusGeometry(0.018, 0.004, 8, 14),
+    bowKnotGeo: new THREE.SphereGeometry(0.009, 8, 8),
+    capGeo: new THREE.CylinderGeometry(0.042, 0.054, 0.036, 12),
+    capRingGeo: new THREE.TorusGeometry(0.052, 0.006, 8, 20),
+    neckGeo: new THREE.CylinderGeometry(0.044, 0.058, 0.035, 20),
+    sphereGeo: new THREE.SphereGeometry(0.205, 36, 28),
+    equatorGeo: new THREE.TorusGeometry(0.206, 0.0045, 10, 48),
+  };
 }
 
 function OrnamentNode({
@@ -2852,6 +2935,7 @@ function OrnamentNode({
   hideHtml,
   ignitionStateRef,
   textures,
+  geometries,
   onSelect,
   onHoverChange,
 }: {
@@ -2862,13 +2946,13 @@ function OrnamentNode({
   hideHtml: boolean;
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
   textures: { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture };
+  geometries: SharedBaubleGeometries;
   onSelect: (card: BigliettoFamiglia) => void;
   onHoverChange: (id: string | null) => void;
 }) {
   const pendulumRef = useRef<THREE.Group>(null);
   const ballMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const neckMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
-  const baubleLightRef = useRef<THREE.PointLight>(null);
 
   const colors = SEAL_JEWEL_COLORS[placement.card.sigillo] || SEAL_JEWEL_COLORS.bordeaux;
   const [, hy] = placement.hookPosition;
@@ -2878,19 +2962,6 @@ function OrnamentNode({
   const cEmissive = useMemo(() => new THREE.Color(colors.emissive), [colors.emissive]);
   const cLitEmissive = useMemo(() => new THREE.Color(colors.litEmissive), [colors.litEmissive]);
   const cHoverEmissive = useMemo(() => new THREE.Color("#c99a3b"), []);
-
-  const sHookGeo = useMemo(() => {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.012, -0.022),
-      new THREE.Vector3(0, 0.026, 0),
-      new THREE.Vector3(0, 0.01, 0.022),
-      new THREE.Vector3(0, -0.025, 0.012),
-      new THREE.Vector3(0, -0.065, -0.01),
-      new THREE.Vector3(0, -0.105, 0.004),
-      new THREE.Vector3(0, -0.118, 0.018),
-    ]);
-    return new THREE.TubeGeometry(curve, 32, 0.0055, 8, false);
-  }, []);
 
   useEffect(() => {
     if (isHovered && !hideHtml) {
@@ -2922,7 +2993,7 @@ function OrnamentNode({
       mat.color.lerpColors(cBase, cLitBase, waveReach);
       if (waveReach > 0.01) {
         mat.emissive.lerpColors(cEmissive, cLitEmissive, waveReach);
-        mat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.38, waveReach);
+        mat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.5, waveReach);
         mat.toneMapped = waveReach < 0.5;
       } else {
         mat.emissive.copy(isHovered && !hideHtml ? cHoverEmissive : cEmissive);
@@ -2932,10 +3003,6 @@ function OrnamentNode({
     };
     updateBaubleMat(ballMatRef.current);
     updateBaubleMat(neckMatRef.current);
-
-    if (baubleLightRef.current) {
-      baubleLightRef.current.intensity = 1.25 * waveReach;
-    }
   });
 
   const ballMaterialProps = {
@@ -2961,82 +3028,59 @@ function OrnamentNode({
   };
 
   return (
-    <group>
-      <SupportingBranch hookPosition={placement.hookPosition} />
+    <group ref={pendulumRef} position={placement.hookPosition} scale={placement.scaleFactor}>
+      <mesh geometry={geometries.sHookGeo}>
+        <meshStandardMaterial {...brassProps} />
+      </mesh>
 
-      <group ref={pendulumRef} position={placement.hookPosition} scale={placement.scaleFactor}>
-        <mesh geometry={sHookGeo}>
+      <mesh geometry={geometries.hookRingGeo} position={[0, -0.125, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <meshStandardMaterial {...brassProps} />
+      </mesh>
+
+      <group position={[0, -0.145, 0.012]}>
+        <mesh geometry={geometries.bowLoopGeo} position={[-0.022, 0, 0]} rotation={[0, 0, 0.35]}>
+          <meshStandardMaterial color="#e0b861" metalness={0.85} roughness={0.25} envMapIntensity={1.8} />
+        </mesh>
+        <mesh geometry={geometries.bowLoopGeo} position={[0.022, 0, 0]} rotation={[0, 0, -0.35]}>
+          <meshStandardMaterial color="#e0b861" metalness={0.85} roughness={0.25} envMapIntensity={1.8} />
+        </mesh>
+        <mesh geometry={geometries.bowKnotGeo}>
           <meshStandardMaterial {...brassProps} />
         </mesh>
-
-        <mesh position={[0, -0.125, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.022, 0.0045, 10, 24]} />
-          <meshStandardMaterial {...brassProps} />
-        </mesh>
-
-        <group position={[0, -0.145, 0.012]}>
-          <mesh position={[-0.022, 0, 0]} rotation={[0, 0, 0.35]}>
-            <torusGeometry args={[0.018, 0.004, 8, 16]} />
-            <meshStandardMaterial color="#e0b861" metalness={0.85} roughness={0.25} envMapIntensity={1.8} />
-          </mesh>
-          <mesh position={[0.022, 0, 0]} rotation={[0, 0, -0.35]}>
-            <torusGeometry args={[0.018, 0.004, 8, 16]} />
-            <meshStandardMaterial color="#e0b861" metalness={0.85} roughness={0.25} envMapIntensity={1.8} />
-          </mesh>
-          <mesh>
-            <sphereGeometry args={[0.009, 10, 10]} />
-            <meshStandardMaterial {...brassProps} />
-          </mesh>
-        </group>
-
-        <mesh position={[0, -0.165, 0]}>
-          <cylinderGeometry args={[0.042, 0.054, 0.036, 12]} />
-          <meshStandardMaterial {...brassProps} />
-        </mesh>
-        <mesh position={[0, -0.18, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.052, 0.006, 8, 24]} />
-          <meshStandardMaterial {...brassProps} />
-        </mesh>
-
-        <mesh position={[0, -0.195, 0]}>
-          <cylinderGeometry args={[0.044, 0.058, 0.035, 24]} />
-          <meshPhysicalMaterial ref={neckMatRef} {...ballMaterialProps} />
-        </mesh>
-
-        <mesh
-          position={[0, -0.37, 0]}
-          onClick={(e) => {
-            if (hideHtml) return;
-            e.stopPropagation();
-            onSelect(placement.card);
-          }}
-          onPointerOver={(e) => {
-            if (hideHtml) return;
-            e.stopPropagation();
-            onHoverChange(placement.card.id);
-          }}
-          onPointerOut={() => onHoverChange(null)}
-        >
-          <sphereGeometry args={[0.205, 64, 48]} />
-          <meshPhysicalMaterial ref={ballMatRef} {...ballMaterialProps} />
-        </mesh>
-
-        <mesh position={[0, -0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.206, 0.0045, 12, 64]} />
-          <meshStandardMaterial {...brassProps} />
-        </mesh>
-
-        {isOpened && (
-          <pointLight
-            ref={baubleLightRef}
-            position={[0, -0.37, 0]}
-            color={colors.lightColor}
-            intensity={0}
-            distance={1.85}
-            decay={2}
-          />
-        )}
       </group>
+
+      <mesh geometry={geometries.capGeo} position={[0, -0.165, 0]}>
+        <meshStandardMaterial {...brassProps} />
+      </mesh>
+      <mesh geometry={geometries.capRingGeo} position={[0, -0.18, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <meshStandardMaterial {...brassProps} />
+      </mesh>
+
+      <mesh geometry={geometries.neckGeo} position={[0, -0.195, 0]}>
+        <meshPhysicalMaterial ref={neckMatRef} {...ballMaterialProps} />
+      </mesh>
+
+      <mesh
+        geometry={geometries.sphereGeo}
+        position={[0, -0.37, 0]}
+        onClick={(e) => {
+          if (hideHtml) return;
+          e.stopPropagation();
+          onSelect(placement.card);
+        }}
+        onPointerOver={(e) => {
+          if (hideHtml) return;
+          e.stopPropagation();
+          onHoverChange(placement.card.id);
+        }}
+        onPointerOut={() => onHoverChange(null)}
+      >
+        <meshPhysicalMaterial ref={ballMatRef} {...ballMaterialProps} />
+      </mesh>
+
+      <mesh geometry={geometries.equatorGeo} position={[0, -0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <meshStandardMaterial {...brassProps} />
+      </mesh>
     </group>
   );
 }
@@ -3051,22 +3095,35 @@ function OrnamentLabelProjector({
   labelRefs: MutableRefObject<Record<string, HTMLDivElement | null>>;
 }) {
   const projVec = useMemo(() => new THREE.Vector3(), []);
+  const wasHiddenRef = useRef<boolean | null>(null);
+  const lastPeRef = useRef<Record<string, string>>({});
+  const lastZRef = useRef<Record<string, string>>({});
 
   useFrame((state) => {
+    if (hideHtml) {
+      if (wasHiddenRef.current === true) return;
+      wasHiddenRef.current = true;
+      for (let i = 0; i < placements.length; i++) {
+        const id = placements[i].card.id;
+        const el = labelRefs.current[id];
+        if (!el) continue;
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        lastPeRef.current[id] = "none";
+      }
+      return;
+    }
+    wasHiddenRef.current = false;
+
     const cam = state.camera;
     const { width, height } = state.size;
     const camDistXZ = Math.hypot(cam.position.x, cam.position.z) || 1;
 
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
-      const el = labelRefs.current[p.card.id];
+      const id = p.card.id;
+      const el = labelRefs.current[id];
       if (!el) continue;
-
-      if (hideHtml) {
-        el.style.opacity = "0";
-        el.style.pointerEvents = "none";
-        continue;
-      }
 
       const [hx, hy, hz] = p.hookPosition;
       const wx = hx * TREE_SCALE;
@@ -3079,7 +3136,10 @@ function OrnamentLabelProjector({
 
       if (projVec.z > 1) {
         el.style.opacity = "0";
-        el.style.pointerEvents = "none";
+        if (lastPeRef.current[id] !== "none") {
+          el.style.pointerEvents = "none";
+          lastPeRef.current[id] = "none";
+        }
         continue;
       }
 
@@ -3093,8 +3153,17 @@ function OrnamentLabelProjector({
 
       el.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(${scale})`;
       el.style.opacity = String(visibility);
-      el.style.pointerEvents = visibility > 0.35 ? "auto" : "none";
-      el.style.zIndex = String(Math.max(1, Math.round(30 - dist)));
+
+      const nextPe = visibility > 0.35 ? "auto" : "none";
+      if (lastPeRef.current[id] !== nextPe) {
+        el.style.pointerEvents = nextPe;
+        lastPeRef.current[id] = nextPe;
+      }
+      const nextZ = String(Math.max(1, Math.round(30 - dist)));
+      if (lastZRef.current[id] !== nextZ) {
+        el.style.zIndex = nextZ;
+        lastZRef.current[id] = nextZ;
+      }
     }
   });
 
@@ -3182,6 +3251,9 @@ function MagicStardustTrail({ active }: { active: boolean }) {
   const moteCount = 64;
   const { camera, gl } = useThree();
   const lightRef = useRef<THREE.PointLight>(null);
+  const ribbonMeshRef = useRef<THREE.Mesh>(null);
+  const motesPointsRef = useRef<THREE.Points>(null);
+  const wasIdleRef = useRef(true);
 
   // Geometria dinamica del nastro calligrafico 3D (single draw call)
   const {
@@ -3355,6 +3427,44 @@ function MagicStardustTrail({ active }: { active: boolean }) {
 
     const recentlyMoved = active && pointerActive.current && now - lastMoveTime.current < 160;
 
+    let anyAlive = recentlyMoved;
+    if (!anyAlive) {
+      for (let i = 0; i < ribbonSegments; i++) {
+        if (spineAges[i] < ribbonMaxAge) {
+          anyAlive = true;
+          break;
+        }
+      }
+      if (!anyAlive) {
+        for (let i = 0; i < moteCount; i++) {
+          if (lives[i] > 0) {
+            anyAlive = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!anyAlive) {
+      if (!wasIdleRef.current) {
+        wasIdleRef.current = true;
+        ribbonLives.fill(0);
+        alphas.fill(0);
+        ribbonGeo.attributes.aLife.needsUpdate = true;
+        geo.attributes.aAlpha.needsUpdate = true;
+        if (ribbonMeshRef.current) ribbonMeshRef.current.visible = false;
+        if (motesPointsRef.current) motesPointsRef.current.visible = false;
+        if (lightRef.current) lightRef.current.intensity = 0;
+      }
+      return;
+    }
+
+    if (wasIdleRef.current) {
+      wasIdleRef.current = false;
+      if (ribbonMeshRef.current) ribbonMeshRef.current.visible = true;
+      if (motesPointsRef.current) motesPointsRef.current.visible = true;
+    }
+
     // Invecchia tutti i nodi del nastro e aggiungi un leggero respiro ascendente
     for (let i = 0; i < ribbonSegments; i++) {
       spineAges[i] += dt;
@@ -3485,7 +3595,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
   return (
     <group>
       <pointLight ref={lightRef} color="#ffe4a3" distance={2.4} decay={2} intensity={0} />
-      <mesh geometry={ribbonGeo} frustumCulled={false}>
+      <mesh ref={ribbonMeshRef} geometry={ribbonGeo} frustumCulled={false} visible={false}>
         <shaderMaterial
           vertexShader={RIBBON_VERTEX}
           fragmentShader={RIBBON_FRAGMENT}
@@ -3496,7 +3606,7 @@ function MagicStardustTrail({ active }: { active: boolean }) {
           blending={THREE.AdditiveBlending}
         />
       </mesh>
-      <points geometry={geo} frustumCulled={false}>
+      <points ref={motesPointsRef} geometry={geo} frustumCulled={false} visible={false}>
         <shaderMaterial
           vertexShader={TRAIL_VERTEX}
           fragmentShader={TRAIL_FRAGMENT}
@@ -3547,7 +3657,7 @@ function CameraRig({
 
   // Su telefono verticale (portrait) posiziona subito la camera piu indietro per inquadrare tutto l'albero
   useEffect(() => {
-    if (didInitMobileDistRef.current) return;
+    if (didInitMobileDistRef.current || size.width < 10 || size.height < 10) return;
     didInitMobileDistRef.current = true;
     const initR = ignitionPhase === "prelude" ? preludeR : litR;
     const curR = Math.hypot(camera.position.x, camera.position.z) || 1;
@@ -3555,7 +3665,7 @@ function CameraRig({
     camera.position.x *= scale;
     camera.position.z *= scale;
     savedHorizRadiusRef.current = litR;
-  }, [camera, ignitionPhase, litR, preludeR]);
+  }, [camera, ignitionPhase, litR, preludeR, size.height, size.width]);
 
   useFrame((_, dt) => {
     const controls = controlsRef.current;
@@ -3697,12 +3807,31 @@ function CameraRig({
 function PostEffects({ macroPlacement }: { macroPlacement: OrnamentPlacement | null }) {
   const dofRef = useRef<DepthOfFieldEffect>(null);
 
+  useLayoutEffect(() => {
+    const dof = dofRef.current as (DepthOfFieldEffect & { __patchedUpdate?: boolean }) | null;
+    if (!dof || dof.__patchedUpdate) return;
+    dof.__patchedUpdate = true;
+    dof.blendMode.opacity.value = 0;
+
+    const origUpdate = dof.update.bind(dof);
+    dof.update = ((...args: Parameters<DepthOfFieldEffect["update"]>) => {
+      if (dof.blendMode.opacity.value <= 0.005) return;
+      origUpdate(...args);
+    }) as DepthOfFieldEffect["update"];
+  }, []);
+
   useFrame((_, dt) => {
     const dof = dofRef.current;
     if (!dof) return;
 
     const targetBokeh = macroPlacement ? 5.2 : 0;
+    const targetOpacity = macroPlacement ? 1 : 0;
     dof.bokehScale = THREE.MathUtils.lerp(dof.bokehScale, targetBokeh, damp(7.5, dt));
+    dof.blendMode.opacity.value = THREE.MathUtils.lerp(
+      dof.blendMode.opacity.value,
+      targetOpacity,
+      damp(8.5, dt)
+    );
 
     if (macroPlacement && dof.target) {
       dof.target.lerp(macroPlacement.worldBallCenter, damp(10, dt));
@@ -3751,7 +3880,7 @@ function GoldAmbientSparkles({
 // ============================================================================
 // Scena Principale Esportata
 // ============================================================================
-export function ChristmasTreeScene({
+export const ChristmasTreeScene = memo(function ChristmasTreeScene({
   cards,
   openedIds,
   isModalOpen,
@@ -3763,9 +3892,22 @@ export function ChristmasTreeScene({
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
   const baubleTextures = useMemo(() => createLuxuryBaubleTextures(), []);
+  const sharedBaubleGeometries = useMemo(() => createSharedBaubleGeometries(), []);
   const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+  const [modalSettled, setModalSettled] = useState(false);
   const hideHtml = ignitionPhase !== "lit" || isModalOpen || Boolean(macroCardId);
+
+  useEffect(() => {
+    if (!isModalOpen) {
+      setModalSettled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setModalSettled(true), 520);
+    return () => window.clearTimeout(timer);
+  }, [isModalOpen]);
+
+  const pauseCanvas = isModalOpen && modalSettled;
 
   const openedCount = useMemo(
     () => cards.filter((c) => openedIds.has(c.id)).length,
@@ -3788,6 +3930,7 @@ export function ChristmasTreeScene({
     <div className="absolute inset-0 w-full h-full">
       <WebGLErrorBoundary>
         <Canvas
+          frameloop={pauseCanvas ? "demand" : "always"}
           dpr={isCoarsePointer ? [1, 1.5] : [1, 2]}
           camera={{ position: [0, -0.1, 10.8], fov: 42 }}
           gl={{
@@ -3848,6 +3991,8 @@ export function ChristmasTreeScene({
             <ApexClimaxBurst ignitionStateRef={ignitionStateRef} />
             <ClimaxStardustShower ignitionStateRef={ignitionStateRef} />
 
+            <InstancedSupportingBranches placements={placements} />
+
             {placements.map((placement, idx) => (
               <OrnamentNode
                 key={placement.card.id}
@@ -3858,6 +4003,7 @@ export function ChristmasTreeScene({
                 hideHtml={hideHtml}
                 ignitionStateRef={ignitionStateRef}
                 textures={baubleTextures}
+                geometries={sharedBaubleGeometries}
                 onSelect={onSelectCard}
                 onHoverChange={setHoveredCardId}
               />
@@ -3913,10 +4059,10 @@ export function ChristmasTreeScene({
                 onMouseLeave={() => setHoveredCardId(null)}
                 tabIndex={hideHtml ? -1 : 0}
                 aria-hidden={hideHtml}
-                className={`group flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
+                className={`group flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full border sm:backdrop-blur-md transition-all duration-300 whitespace-nowrap cursor-pointer ${
                   isOpened
-                    ? `bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
-                    : "bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
+                    ? `bg-[#162821]/95 sm:bg-[#162821]/90 ${colors.badgeBorder} text-[#fff8eb] ${colors.badgeShadow}`
+                    : "bg-[#081611]/92 sm:bg-[#081611]/85 border-[#e2c278]/55 text-[#faf1de] shadow-[0_8px_24px_rgba(0,0,0,0.65)] hover:border-[#f5dc9b] hover:scale-105"
                 }`}
               >
                 {isOpened ? (
@@ -3924,7 +4070,7 @@ export function ChristmasTreeScene({
                 ) : (
                   <span className={`w-2 h-2 rounded-full ${colors.dot} ring-1 ring-white/40`} />
                 )}
-                <span className="font-serif-luxury text-[14.5px] font-medium tracking-wide">
+                <span className="font-serif-luxury text-[13px] sm:text-[14.5px] font-medium tracking-wide">
                   {placement.card.nome}
                 </span>
               </button>
@@ -3934,4 +4080,4 @@ export function ChristmasTreeScene({
       </div>
     </div>
   );
-}
+});
