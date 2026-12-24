@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "framer-motion";
-import { Music, RotateCcw, Snowflake, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
+import { Music, RotateCcw, Sparkles as SparklesIcon, Volume2, VolumeX } from "lucide-react";
 import { NATALE_CONFIG, type BigliettoFamiglia, type ColoreSigillo } from "./biglietti";
 import {
   ChristmasTreeScene,
@@ -67,11 +67,6 @@ export function App() {
   const [openedIds, setOpenedIds] = useState<Set<string>>(() => loadOpenedIds());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(NATALE_CONFIG.suoniAttiviDefault !== false);
   const [carillonOn, setCarillonOn] = useState<boolean>(false);
-  const [snowActive, setSnowActive] = useState<boolean>(false);
-  const [snowGustNonce, setSnowGustNonce] = useState<number>(0);
-  const lastShakeAtRef = useRef<number>(0);
-  const lastAccRef = useRef<{ x: number; y: number; z: number } | null>(null);
-  const motionPermRequestedRef = useRef<boolean>(false);
 
   // Regia accensione: "prelude" -> "igniting" -> "lit"
   const [ignitionPhase, setIgnitionPhase] = useState<IgnitionPhase>("prelude");
@@ -331,16 +326,6 @@ export function App() {
       }
 
       soundEngine.ensureContext();
-      // Su iOS Safari abilita i sensori di movimento al primo gesto utente per lo scuotimento neve
-      if (!motionPermRequestedRef.current) {
-        motionPermRequestedRef.current = true;
-        const dme = window.DeviceMotionEvent as unknown as {
-          requestPermission?: () => Promise<string>;
-        };
-        if (typeof dme?.requestPermission === "function") {
-          dme.requestPermission().catch(() => {});
-        }
-      }
       setIsHoldingIgnite(true);
       lastShimmerBucket.current = -1;
 
@@ -442,66 +427,6 @@ export function App() {
   const allOpened = cards.length > 0 && openedCount === cards.length;
   const isModalOpen = Boolean(activeCard);
 
-  const handleToggleSnow = useCallback(async () => {
-    const dme = window.DeviceMotionEvent as unknown as {
-      requestPermission?: () => Promise<string>;
-    };
-    if (!motionPermRequestedRef.current && typeof dme?.requestPermission === "function") {
-      motionPermRequestedRef.current = true;
-      try {
-        await dme.requestPermission();
-      } catch {
-        // Ignora se l'utente nega il permesso sensori
-      }
-    }
-
-    haptics.tick();
-    setSnowActive((prev) => {
-      const next = !prev;
-      if (next) {
-        setSnowGustNonce((n) => n + 1);
-        notify("Nevicata attivata");
-      } else {
-        notify("Nevicata disattivata");
-      }
-      return next;
-    });
-  }, [notify]);
-
-  // Effetto Snowglobe: scuoti il telefono per attivare la neve o scatenare una folata
-  useEffect(() => {
-    if (ignitionPhase !== "lit") return;
-    const onDeviceMotion = (e: DeviceMotionEvent) => {
-      const lin = e.acceleration;
-      const grav = e.accelerationIncludingGravity;
-      let deltaMag = 0;
-
-      if (lin && (lin.x !== null || lin.y !== null || lin.z !== null)) {
-        deltaMag = Math.hypot(lin.x ?? 0, lin.y ?? 0, lin.z ?? 0);
-      } else if (grav && grav.x !== null && grav.y !== null && grav.z !== null) {
-        const prev = lastAccRef.current;
-        if (prev) {
-          deltaMag = Math.hypot(grav.x - prev.x, grav.y - prev.y, grav.z - prev.z);
-        }
-        lastAccRef.current = { x: grav.x, y: grav.y, z: grav.z };
-      }
-
-      const now = performance.now();
-      if (deltaMag > 15.5 && now - lastShakeAtRef.current > 1400) {
-        lastShakeAtRef.current = now;
-        haptics.envelopeSlideStep(0.85);
-        setSnowGustNonce((n) => n + 1);
-        setSnowActive((prev) => {
-          notify(prev ? "Folata di neve!" : "Nevicata attivata!");
-          return true;
-        });
-      }
-    };
-
-    window.addEventListener("devicemotion", onDeviceMotion, { passive: true });
-    return () => window.removeEventListener("devicemotion", onDeviceMotion);
-  }, [ignitionPhase, notify]);
-
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040c09] select-none">
       {/* Scena 3D WebGL a pieno schermo */}
@@ -513,8 +438,6 @@ export function App() {
         macroCardId={macroCardId}
         ignitionPhase={ignitionPhase}
         ignitionStateRef={ignitionStateRef}
-        snowActive={snowActive}
-        snowGustNonce={snowGustNonce}
         onSelectCard={handleSelectCard}
       />
 
@@ -626,21 +549,6 @@ export function App() {
               transition={{ duration: 0.6 }}
               className="fixed top-[max(14px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-30 flex items-center gap-2"
             >
-              <button
-                type="button"
-                onClick={handleToggleSnow}
-                aria-label="Attiva o disattiva neve"
-                aria-pressed={snowActive}
-                title="Neve (o scuoti il telefono)"
-                className={`w-10 h-10 rounded-full grid place-items-center backdrop-blur-xl border transition-all cursor-pointer ${
-                  snowActive
-                    ? "bg-[#cfe3fa]/18 border-[#d9ecff]/70 text-[#eef6ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_18px_rgba(200,226,255,0.34)]"
-                    : "bg-[#06120e]/70 border-[#dfc07c]/28 text-[#f0d797]/80 shadow-[inset_0_1px_0_rgba(247,231,192,0.14),0_8px_24px_rgba(0,0,0,0.4)] hover:border-[#f0d797]/70 hover:text-[#fff6dd]"
-                }`}
-              >
-                <Snowflake className="w-4 h-4" />
-              </button>
-
               <button
                 type="button"
                 onClick={handleReplayIgnition}

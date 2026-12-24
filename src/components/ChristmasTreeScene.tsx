@@ -34,8 +34,6 @@ interface ChristmasTreeSceneProps {
   macroCardId: string | null;
   ignitionPhase: IgnitionPhase;
   ignitionStateRef: MutableRefObject<IgnitionLiveState>;
-  snowActive: boolean;
-  snowGustNonce: number;
   onSelectCard: (card: BigliettoFamiglia) => void;
 }
 
@@ -3713,164 +3711,6 @@ function GoldAmbientSparkles({
 }
 
 // ============================================================================
-// Nevicata Cinema 3D con Folata Snowglobe (CinematicSnowfall)
-// ============================================================================
-const SNOW_VERTEX = /* glsl */ `
-  uniform float uPixelRatio;
-  uniform float uOpacity;
-  uniform float uTime;
-  attribute float aSize;
-  attribute float aPhase;
-  varying float vAlpha;
-
-  void main() {
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(1.2, -mvPos.z);
-    // Fade morbido ai bordi superiore e inferiore del volume neve
-    float yFade = smoothstep(-3.8, -2.5, position.y) * (1.0 - smoothstep(4.2, 5.4, position.y));
-    float twinkle = 0.78 + 0.22 * sin(uTime * 2.4 + aPhase);
-    vAlpha = uOpacity * yFade * twinkle * smoothstep(18.0, 4.0, dist);
-    gl_PointSize = aSize * uPixelRatio * (118.0 / dist);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const SNOW_FRAGMENT = /* glsl */ `
-  varying float vAlpha;
-
-  void main() {
-    if (vAlpha <= 0.005) discard;
-    float d = length(gl_PointCoord - vec2(0.5));
-    if (d > 0.5) discard;
-    // Bokeh morbido cinematografico (zero pixel duri)
-    float softDisc = pow(max(0.0, 1.0 - d * 2.0), 1.85);
-    float core = exp(-d * 7.5) * 0.45;
-    vec3 snowCol = vec3(0.95, 0.97, 1.02);
-    gl_FragColor = vec4(snowCol, (softDisc * 0.72 + core) * vAlpha);
-  }
-`;
-
-function CinematicSnowfall({
-  active,
-  gustNonce,
-}: {
-  active: boolean;
-  gustNonce: number;
-}) {
-  const count = 420;
-  const activeMixRef = useRef(0);
-  const gustEnergyRef = useRef(0);
-  const lastGustNonceRef = useRef(gustNonce);
-
-  const { geo, positions, speeds, phases, radii, uniforms } = useMemo(() => {
-    const pos = new Float32Array(count * 3);
-    const sz = new Float32Array(count);
-    const ph = new Float32Array(count);
-    const spd = new Float32Array(count);
-    const rad = new Float32Array(count);
-
-    for (let i = 0; i < count; i++) {
-      const r = 1.2 + Math.pow(Math.random(), 0.7) * 6.4;
-      const theta = Math.random() * Math.PI * 2;
-      pos[i * 3] = Math.cos(theta) * r;
-      pos[i * 3 + 1] = -3.6 + Math.random() * 9.0;
-      pos[i * 3 + 2] = Math.sin(theta) * r;
-
-      sz[i] = 0.55 + Math.pow(Math.random(), 1.6) * 1.45;
-      ph[i] = Math.random() * Math.PI * 2;
-      spd[i] = 0.34 + Math.random() * 0.52;
-      rad[i] = r;
-    }
-
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
-    g.setAttribute("aPhase", new THREE.BufferAttribute(ph, 1));
-
-    return {
-      geo: g,
-      positions: pos,
-      speeds: spd,
-      phases: ph,
-      radii: rad,
-      uniforms: {
-        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-        uOpacity: { value: 0 },
-        uTime: { value: 0 },
-      },
-    };
-  }, []);
-
-  useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const t = state.clock.elapsedTime;
-    uniforms.uTime.value = t;
-
-    if (gustNonce !== lastGustNonceRef.current) {
-      lastGustNonceRef.current = gustNonce;
-      gustEnergyRef.current = 1.0;
-    }
-
-    gustEnergyRef.current = Math.max(0, gustEnergyRef.current - dt * 0.34);
-    const targetMix = active ? 1 : 0;
-    activeMixRef.current = THREE.MathUtils.lerp(activeMixRef.current, targetMix, damp(2.6, dt));
-    uniforms.uOpacity.value = activeMixRef.current * (0.76 + gustEnergyRef.current * 0.22);
-
-    if (activeMixRef.current < 0.005) return;
-
-    const swirl = gustEnergyRef.current * 1.85;
-    for (let i = 0; i < count; i++) {
-      const ix = i * 3;
-      let x = positions[ix];
-      let y = positions[ix + 1];
-      let z = positions[ix + 2];
-      const ph = phases[i];
-
-      // Caduta soffice + leggera brezza sinuosa + vortice snowglobe allo scuotimento
-      y -= speeds[i] * dt * (1.0 - gustEnergyRef.current * 0.35);
-      x += Math.sin(t * 0.75 + ph) * 0.16 * dt;
-      z += Math.cos(t * 0.65 + ph * 1.3) * 0.16 * dt;
-
-      if (swirl > 0.01) {
-        const ang = swirl * dt * (0.45 + 0.55 * (1.0 / Math.max(1.2, radii[i] * 0.35)));
-        const ca = Math.cos(ang);
-        const sa = Math.sin(ang);
-        const nx = x * ca - z * sa;
-        const nz = x * sa + z * ca;
-        x = nx;
-        z = nz;
-        y += Math.sin(t * 2.5 + ph) * gustEnergyRef.current * 0.38 * dt;
-      }
-
-      if (y < -3.7) {
-        y = 5.3 + Math.random() * 0.4;
-      } else if (y > 5.7) {
-        y = -3.4;
-      }
-
-      positions[ix] = x;
-      positions[ix + 1] = y;
-      positions[ix + 2] = z;
-    }
-
-    geo.attributes.position.needsUpdate = true;
-  });
-
-  return (
-    <points geometry={geo} frustumCulled={false}>
-      <shaderMaterial
-        vertexShader={SNOW_VERTEX}
-        fragmentShader={SNOW_FRAGMENT}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
-  );
-}
-
-// ============================================================================
 // Scena Principale Esportata
 // ============================================================================
 export function ChristmasTreeScene({
@@ -3881,8 +3721,6 @@ export function ChristmasTreeScene({
   macroCardId,
   ignitionPhase,
   ignitionStateRef,
-  snowActive,
-  snowGustNonce,
   onSelectCard,
 }: ChristmasTreeSceneProps) {
   const placements = useMemo(() => computeOrnamentPlacements(cards), [cards]);
@@ -3993,7 +3831,6 @@ export function ChristmasTreeScene({
 
           <Sparkles count={90} scale={[10, 7.5, 10]} size={1.55} speed={0.22} opacity={0.42} color="#fbf4e4" />
           <GoldAmbientSparkles ignitionStateRef={ignitionStateRef} />
-          <CinematicSnowfall active={snowActive} gustNonce={snowGustNonce} />
 
           <CameraRig
             ignitionPhase={ignitionPhase}
