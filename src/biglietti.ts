@@ -75,7 +75,7 @@ export const NATALE_CONFIG: NataleConfig = {
       saluto: "Cara Nonna Rosetta,",
       messaggio:
         "Durante l'anno ognuno corre per i fatti suoi, ma a Natale alla fine ci si ritrova sempre tutti attorno allo stesso tavolo.\n\nBuon Natale Nonna, goditi la serata e tutta la banda riunita!",
-      ps: "Per quest'anno niente pacchetti da scartare, ma prometto ufficialmente di fare il bis (e il tris) al cenone. Quello vale molto di più!",
+      ps: "Per quest'anno niente pacchetti da scartare, ma prometto ufficialmente di fare il bis (e il tris) di cassate. Quello vale molto di più!",
     },
     {
       id: "ziaalessandra",
